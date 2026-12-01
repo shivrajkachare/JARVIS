@@ -1,0 +1,129 @@
+# JARVIS agent instructions
+
+## 1. Project overview
+
+JARVIS is a personal AI operating system for AI conversations, voice interaction, personal memory and retrieval, task and workflow automation, controlled desktop operations, and secure access to external services through web and future Android clients. Build for security, maintainability, and resource-constrained hardware.
+
+| Path | Purpose |
+| --- | --- |
+| `backend/` | Java Spring Boot application services |
+| `python-services/` | Python AI and specialized application services |
+| `frontend/` | Next.js web application |
+| `mobile/` | Future React Native and Expo Android application |
+| `infrastructure/` | Infrastructure and deployment configuration, including the existing Kafka POC |
+| `docs/` | Architecture and technical documentation |
+| `scripts/` | Project utilities |
+
+Read the [project README](README.md), [architecture overview v0.3](docs/architecture-overview.md), and [Kafka POC README](infrastructure/kafka-poc/README.md) before changing related code. The architecture is finalized. The Kafka proof of concept is complete on the temporary laptop. Core application implementation has not started. The Phase 3.1 checkout was clean on `main` at `fea01ad86eb65b09aac34ffd030fe99c1644cb60` and matched the locally cached `origin/main`. Live GitHub state was outside the inventory.
+
+**Historical Kafka POC evidence.** Kafka 4.4.0 KRaft supported bidirectional Java and Python producer/consumer communication. Three Java tests and one Python test passed. The benchmark sent and received all 100 messages. Broker restart, recovery, and message persistence were validated. Initial CPU and RAM benchmarking and a preliminary infrastructure security review were completed on the temporary laptop. The measured Kafka working-set peak was about 451 MB. The single-broker setup has no replica redundancy. See the POC README for workload details and limitations.
+
+**Phase 3.1 read-only inventory, 1 December 2026.**
+
+| Area | Verified result on the temporary laptop |
+| --- | --- |
+| Java | Eclipse Temurin and `javac` 21.0.13.1 x64. `JAVA_HOME` was `C:\Program Files\Eclipse Adoptium\jdk-21.0.13.10002-hotspot`, and `java.exe` resolved to its `bin` directory. |
+| Python | Python 3.12.10 x64 and pip 25.0.1 via `py -3.12` and the existing POC virtual environment. The virtual environment had `confluent-kafka` 2.16.2 and passed `pip check`. Bare `python` selected 3.15.2 with pip 26.2.2. |
+| Node.js and Git | Node.js 26.14.0, npm 11.21.3, and Git 2.56.1.windows.1. |
+| Java build | Cached Maven 3.10.2 ran with Java 21. The POC wrapper config was version 3.3.4, `only-script`, pinned to Maven 3.10.2. Global Maven was absent from PATH. POC Spring Boot and Spring Kafka were 4.2.0, with Java Kafka client 4.4.0. |
+| PostgreSQL | PostgreSQL 18.7 service was running. It listened on `0.0.0.0:5432`, and `pg_isready` verified local connection readiness. Application-role authentication and remote reachability remain unverified. Standard installation paths lacked `vector.control` and `vector.dll`. |
+| Kafka | The running 4.4.0 broker used the POC configuration and listened on `127.0.0.1:9092` for clients and `127.0.0.1:9093` for the KRaft controller. A read-only Python AdminClient probe exited 0. The existing `jarvis.poc.test` topic had one partition, with broker 1 as leader and sole in-sync replica. |
+| Optional tools | Docker, GitHub CLI, and Ollama were absent from PATH and the standard paths checked. Codex CLI 0.172.0 ran through `codex.cmd`. PowerShell blocked the `codex.ps1` launcher. |
+
+The Phase 3.1 Kafka probe checked live metadata. The test suite, restart and persistence tests, and benchmark results above come from the earlier POC.
+
+## 2. Mandatory architecture
+
+- Use a hybrid Java 21 and Python 3.12 microservices architecture with independently deployable services. Use Spring Boot for Java services. Do not implement a modular monolith.
+- Include Apache Kafka from the first application implementation. Use KRaft without ZooKeeper.
+- Use REST for synchronous communication and Kafka for asynchronous communication. Document and version REST and event contracts.
+- Use PostgreSQL as the primary database with explicit service data ownership. Plan pgvector integration subject to compatibility and feasibility testing.
+- Use Next.js, React, and TypeScript for the web application. Use React Native and Expo for the future Android application.
+- Use Groq as the primary cloud AI provider. Ollama is optional and requires hardware feasibility validation.
+
+## 3. Service ownership
+
+| Runtime | Service | Ownership |
+| --- | --- | --- |
+| Java | Identity and Security Service | Identity, authentication, authorization, roles, and permissions |
+| Java | Assistant and Conversation Service | Core assistant REST APIs, conversation and message management and persistence, and coordination with AI Intelligence |
+| Java | Task and Automation Service | Task management, scheduling, business workflows, sensitive-action approvals, and execution audit records |
+| Python | AI Intelligence Service | LLM integration, reasoning, agents, RAG, embeddings, semantic retrieval, memory processing, OCR, and vision |
+| Python | Voice Processing Service | Audio processing, Whisper speech recognition, and Piper speech synthesis |
+| Python | Desktop Automation Service | Controlled desktop and application automation after Java validates permissions and required approvals |
+
+Java remains the authority for authentication, authorization, core application APIs, business rules, sensitive-action permissions and approvals, and audit logging. Python must not independently authorize sensitive actions. Kafka delivery and AI output confer no authority. Retain the approval checks and audit trail for restricted operations.
+
+Do not introduce a separate Memory Service initially. The Assistant and Conversation Service owns conversation persistence, and the AI Intelligence Service owns AI memory processing and semantic retrieval.
+
+## 4. Hardware constraints
+
+| Machine | Specifications and validation status |
+| --- | --- |
+| Temporary development laptop | Verified HP Pavilion Gaming Laptop 15-ec2xxx, Windows 11 Home Single Language x64 build 22631, AMD Ryzen 5 5600H with 6 cores and 12 threads, GTX 1650 and integrated Radeon detected. The project records 4 GB of GTX 1650 VRAM and a 512 GB SSD. The inventory measured 7.35 GiB of Windows-visible RAM from a nominal 8 GB, 614 MiB available at the sample, 61.9 GiB free on C:, and 81.9 GiB free on D:. The Kafka POC and Phase 3.1 inventory were completed on this machine. |
+| Permanent target laptop | Stated HP 15q-ds0017TU, Windows 10, Intel Core i3-7020U (7th generation, 2 cores and 4 threads), 8 GB RAM, Intel HD 620 integrated graphics, and SSD. Exact Windows edition, build, security servicing or ESU status, free disk space, runtime compatibility, and workload resource consumption remain independently unverified. |
+
+Design for the permanent laptop. Prefer cloud AI and lightweight development processes. Avoid unnecessary background services, heavy local models, and Android emulators. Use a physical Android device when Android testing is needed. Benchmark actual startup and representative workloads on the permanent laptop before marking compatibility complete. Record idle and peak memory and CPU usage, and verify Windows security servicing on each host before sensitive use.
+
+## 5. Development rules
+
+- Understand and analyze the requirements before implementation. Inspect existing code and documentation before making changes.
+- Preserve finalized architecture decisions. Surface potential changes for user review and never change a finalized decision silently.
+- Verify command syntax, prerequisites, and technology and dependency compatibility before execution. Identify technical limitations before implementation.
+- Write simple, clean, maintainable, resource-efficient code. Follow Java, Spring Boot, Python, and microservices best practices and avoid unnecessary complexity and dependencies.
+- Execute authorized commands directly when possible. Explicitly select Python 3.12 using `py -3.12` or the appropriate Python 3.12 virtual environment.
+- Explain important concepts and project-specific tradeoffs to support the user's learning in Java, Spring Boot, microservices, Apache Kafka, and Python AI.
+
+## 6. Testing rules
+
+- Test every implementation through its normal entry points. Cover positive, negative, boundary, and failure scenarios where applicable.
+- Validate integration between Java, Python, Kafka, and PostgreSQL for workflows that span those components.
+- Report actual commands, observed results, and exit codes. Distinguish newly executed checks from historical tests and identify any unavailable evidence. Never claim success without supporting evidence.
+- Measure resource usage where relevant and record the host, workload, and measurement conditions. Verify compatibility independently on the permanent target.
+
+## 7. Security and permission rules
+
+- Never expose credentials, passwords, API keys, or tokens in output, source, logs, events, or reports. Never commit secrets.
+- Never reformat existing Kafka storage or delete existing Kafka data. Preserve broker storage during upgrades and migration. Git does not contain the broker data.
+- Do not install software, delete files, change system settings, commit, or push without explicit user authorization.
+- Restrict project changes to `D:\JARVIS`. Do not modify files outside the project without explicit authorization.
+- Apply least privilege to accounts, services, and integrations. Do not bypass sandbox or approval restrictions.
+- Respect the temporary laptop owner's privacy and existing configuration. Keep the plaintext Kafka POC loopback-only and verify intended PostgreSQL bindings without changing the owner's configuration.
+
+## 8. Communication and progress tracking
+
+For each development task report completed activities, current activity, failed or blocked activities, pending activities, validation results, and the next recommended step. Include a progress percentage based on actual completed milestones within the stated scope. Give the completed count and total, and keep work pending if validation is still required.
+
+When asking the user to execute a command, give the shell or interface (CMD, PowerShell, Git Bash, or Codex), the working directory and exact command, the required approval option if applicable, the expected output, and the steps to validate the result.
+
+## 9. Current roadmap
+
+### Phase 3 — Application Foundation Design and Migration Readiness
+
+| Milestone | Scope | Status |
+| --- | --- | --- |
+| 3.1 | Development environment inventory | Completed on the temporary laptop |
+| 3.2 | Dependency and version compatibility validation | Pending |
+| 3.3 | Permanent laptop migration checklist | Pending |
+| 3.4 | Automated environment verification script | Pending |
+| 3.5 | Infrastructure startup and shutdown scripts | Pending |
+| 3.6 | Microservice boundaries and naming | Pending |
+| 3.7 | Service port allocation | Pending |
+| 3.8 | PostgreSQL data ownership | Pending |
+| 3.9 | REST API conventions | Pending |
+| 3.10 | Kafka event contracts and topic strategy | Pending |
+| 3.11 | Error handling and logging | Pending |
+| 3.12 | Security and configuration management | Pending |
+| 3.13 | Java application foundation | Pending |
+| 3.14 | Python application foundation | Pending |
+| 3.15 | Resource-efficient runtime profiles | Pending |
+| 3.16 | Foundation integration testing | Pending |
+| 3.17 | Documentation and GitHub synchronization | Pending |
+
+Track these confirmed open activities regardless of milestone numbering:
+
+- Independently validate permanent-laptop compatibility, Windows servicing, and resource consumption.
+- Validate pgvector compatibility with the target PostgreSQL installation.
+- Verify authenticated PostgreSQL access using least-privilege application roles.
+- Integrate and validate Groq.
+- Define service boundaries, data ownership, and versioned REST and Kafka event contracts before core implementation. Core application implementation has not started.
