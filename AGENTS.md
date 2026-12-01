@@ -111,7 +111,7 @@ When asking the user to execute a command, give the shell or interface (CMD, Pow
 | 3.7 | Service port allocation | Design and final review complete. Application listener and permanent-laptop runtime validation pending. See [service ports](docs/service-ports.md). |
 | 3.8 | PostgreSQL data ownership | Design and final review complete. Database integration and permanent-laptop validation pending. See [data ownership](docs/data-ownership.md). |
 | 3.9 | REST API conventions | Design and final review complete. Runtime contract validation pending. See [REST API conventions](docs/rest-api-conventions.md). |
-| 3.10 | Kafka event contracts and topic strategy | Pending |
+| 3.10 | Kafka event contracts and topic strategy | Design and final review complete. Runtime integration and permanent-laptop validation pending. See [Kafka event contracts](docs/kafka-event-contracts.md). |
 | 3.11 | Error handling and logging | Pending |
 | 3.12 | Security and configuration management | Pending |
 | 3.13 | Java application foundation | Pending |
