@@ -6,8 +6,28 @@ task automation and controlled system operations.
 
 ## Project Status
 
-Planning and environment preparation.
-Application implementation has not started.
+Architecture finalized and temporary development environment prepared.
+
+The Apache Kafka KRaft proof of concept has been implemented and
+successfully validated using Java 21, Spring Boot and Python 3.12.
+
+Completed Kafka validations:
+
+- Kafka broker installation and KRaft configuration.
+- Java and Python producer/consumer integration.
+- Bidirectional Java and Python communication through Kafka.
+- Broker restart, recovery and message persistence.
+- Automated regression testing: 4 tests passed.
+- Initial CPU and RAM benchmarking.
+- Infrastructure security review.
+
+See [Kafka POC Documentation](infrastructure/kafka-poc/README.md)
+for implementation details, configuration, benchmark results,
+known limitations and migration instructions.
+
+Core JARVIS application implementation has not started.
+
+Permanent target laptop compatibility testing remains pending.
 
 ## Finalized Architecture
 
@@ -125,6 +145,11 @@ execution must be benchmarked on the permanent target machine.
 
 ## Important
 
-Architecture decisions are finalized, but implementation has not
-started. Technology installation, integration and performance must
-be verified before being marked complete.
+Architecture decisions are finalized.
+
+The Kafka proof of concept has been implemented and validated on
+the temporary development laptop.
+
+Core application implementation, permanent laptop compatibility,
+production security and remaining technology integrations must
+be independently validated before being marked complete.

@@ -1,9 +1,9 @@
 # JARVIS – Architecture Overview
 
-**Document status:** Initial architecture baseline
-**Version:** 0.2
-**Project status:** Planning and feasibility assessment
-**Implementation status:** Not started
+**Document status:** Architecture baseline with validated Kafka POC
+**Version:** 0.3
+**Project status:** Architecture finalized; infrastructure validation in progress
+**Implementation status:** Kafka POC implemented; core application not started
 
 ---
 
@@ -664,6 +664,12 @@ Completed:
 - Private GitHub repository
 - Initial commits pushed and verified
 - Temporary laptop development environment preparation
+- Apache Kafka 4.4.0 KRaft proof of concept
+- Java and Python Kafka interoperability
+- Broker restart and message persistence validation
+- Automated regression testing: four tests passed
+- Initial resource benchmarking on the temporary laptop
+- Infrastructure security review
 
 Not yet completed:
 
@@ -682,3 +688,31 @@ Not yet completed:
 **Architecture principle:** Build a secure, modular and resource-aware
 system. Validate each major technical decision before committing to
 implementation.
+
+## 16. Kafka POC Validation
+
+Validated on 1 December 2026 using the temporary development laptop.
+
+| Component | Verified result |
+|---|---|
+| Apache Kafka | 4.4.0, single-node KRaft |
+| Java | 21 |
+| Spring Boot | 4.2.0 |
+| Spring Kafka | 4.2.0 |
+| Kafka Java client | 4.4.0 |
+| Python | 3.12.10 |
+| Python Kafka client | confluent-kafka 2.16.2 |
+| PostgreSQL | 18.7 |
+| Broker JVM heap | 256 MB initial, 512 MB maximum |
+| Automated tests | 4 passed |
+| Workload benchmark | 100 messages sent and received |
+| Message persistence | Verified after broker restart |
+| Kafka network binding | Localhost only |
+
+The Kafka POC validates Java and Python interoperability and provides preliminary resource measurements. It does not establish production readiness or permanent laptop compatibility.
+
+The finalized Hybrid Java + Python Microservices + Kafka architecture remains unchanged.
+
+Permanent laptop validation, production event contracts, authentication, authorization, retry policies, dead-letter handling and service-level performance testing remain pending.
+
+Detailed implementation, benchmark results, known limitations and migration instructions are available in [Kafka POC Documentation](../infrastructure/kafka-poc/README.md).
