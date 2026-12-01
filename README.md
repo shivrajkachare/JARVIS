@@ -1,45 +1,89 @@
 # JARVIS – Personal AI Operating System
 
 JARVIS is a personal AI operating system designed to provide a unified
-interface for AI conversations, voice interaction, task automation,
-memory and controlled system operations.
+interface for AI conversations, voice interaction, personal memory,
+task automation and controlled system operations.
 
 ## Project Status
 
 Planning and environment preparation.
 Application implementation has not started.
 
-## Architecture
+## Finalized Architecture
 
-JARVIS follows a hybrid Java and Python architecture.
+JARVIS follows a Hybrid Java + Python Microservices Architecture.
 
-- Backend: Java 21 and Spring Boot
-- Supporting services: Python 3.12
-- Web frontend: Next.js, React and TypeScript
-- Future mobile application: React Native and Expo
-- Database: PostgreSQL with planned pgvector integration
-- Workflow automation: n8n
+### Java – Core Application
+
+- Java 21 and Spring Boot
+- Identity, authentication and authorization
+- Assistant and conversation management
+- Tasks, scheduling and approval workflows
+- Business rules, integrations and audit logging
+
+### Python – AI and Specialised Capabilities
+
+- Python 3.12
+- AI intelligence, LLM integration and orchestration
+- RAG, embeddings and semantic retrieval
+- AI memory processing and agents
+- Voice processing using Whisper and Piper
+- Desktop automation, OCR and specialised processing
+
+### Messaging and Data
+
+- Apache Kafka is mandatory from the first implementation.
+- Kafka uses KRaft mode without ZooKeeper.
+- REST is used for synchronous communication.
+- Kafka is used for asynchronous events.
+- PostgreSQL is the primary database.
+- pgvector integration is planned, subject to feasibility validation.
+
+### AI Providers
+
 - Primary cloud AI provider: Groq
 - Optional local AI provider: Ollama
-- Speech-to-text: Whisper
-- Text-to-speech: Piper
+
+### Client Applications
+
+- Web: Next.js, React and TypeScript
+- Future mobile application: React Native and Expo
+
+## Initial Microservices
+
+**Java services**
+
+1. Identity and Security Service
+2. Assistant and Conversation Service
+3. Task and Automation Service
+
+**Python services**
+
+4. AI Intelligence Service
+5. Voice Processing Service
+6. Desktop Automation Service
+
+Memory responsibilities initially belong to the Assistant and AI
+Intelligence services. A separate Memory Service is not required
+for the initial implementation.
 
 ## Architecture Principles
 
-- Java Spring Boot is the central backend.
-- Python provides specialised supporting services.
-- All frontend applications communicate through backend APIs.
-- Start with a modular monolith.
-- Use secure authentication and authorization.
+- Keep Java authoritative for business logic, permissions and approvals.
+- Use Python for AI intelligence and specialised capabilities.
+- Use REST for synchronous requests and Kafka for asynchronous events.
+- Do not allow AI-generated instructions to bypass security controls.
 - Require approval for sensitive or destructive operations.
 - Maintain audit logs and an emergency stop mechanism.
+- Design for the permanent 8 GB RAM development laptop.
+- Prefer cloud AI initially and benchmark local processing.
 - Prefer free and open-source technologies where practical.
 - Evaluate cost, security, licensing and feasibility before integration.
 
 ## Repository Structure
 
-- backend/ – Java Spring Boot application
-- python-services/ – Python supporting services
+- backend/ – Java Spring Boot services
+- python-services/ – Python AI and supporting services
 - frontend/ – Next.js web application
 - mobile/ – Future React Native application
 - infrastructure/ – Infrastructure and deployment configuration
@@ -57,16 +101,30 @@ JARVIS follows a hybrid Java and Python architecture.
 
 ## Development Approach
 
-1. Complete environment preparation.
-2. Document and validate the architecture.
-3. Build the central Java backend.
-4. Add supporting services incrementally.
-5. Develop the web frontend.
-6. Integrate AI and voice capabilities.
-7. Add security, testing and automation.
-8. Plan mobile development.
+1. Finalize and validate architecture documentation.
+2. Define service boundaries, APIs and data ownership.
+3. Build and benchmark the Kafka KRaft proof of concept.
+4. Establish Java and Python microservice foundations.
+5. Implement REST and Kafka communication.
+6. Add security, AI intelligence and memory.
+7. Develop the web frontend.
+8. Add voice and controlled desktop automation.
+9. Perform security, reliability and performance testing.
+10. Plan mobile development and deployment.
+
+## Hardware Compatibility
+
+The permanent target is the HP 15q-ds0017TU with an Intel i3-7020U,
+8 GB RAM and Intel HD 620 graphics.
+
+The temporary development laptop must not determine the minimum
+hardware requirements.
+
+Cloud AI is preferred initially. Local AI and simultaneous service
+execution must be benchmarked on the permanent target machine.
 
 ## Important
 
-This project is under active planning. Technologies and integrations
-must be validated before implementation.
+Architecture decisions are finalized, but implementation has not
+started. Technology installation, integration and performance must
+be verified before being marked complete.
