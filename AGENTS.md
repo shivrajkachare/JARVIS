@@ -106,7 +106,7 @@ When asking the user to execute a command, give the shell or interface (CMD, Pow
 | 3.2 | Dependency and version compatibility validation | Assessment completed. Permanent-laptop runtime validation pending. |
 | 3.3 | Permanent laptop migration checklist | Checklist completed. Migration execution pending. |
 | 3.4 | Automated environment verification script | Completed on the temporary laptop with the PostgreSQL configuration hash limitation documented below. Permanent-laptop execution pending. |
-| 3.5 | Infrastructure startup and shutdown scripts | Pending |
+| 3.5 | Infrastructure startup and shutdown scripts | Implementation and simulation complete. Isolated live lifecycle acceptance and permanent-laptop validation pending. |
 | 3.6 | Microservice boundaries and naming | Pending |
 | 3.7 | Service port allocation | Pending |
 | 3.8 | PostgreSQL data ownership | Pending |
@@ -126,6 +126,7 @@ The Windows PowerShell 5.1 parser reported zero errors. Earlier simulated logic 
 
 Track these confirmed open activities regardless of milestone numbering:
 
+- Complete separately authorized isolated infrastructure lifecycle acceptance. The temporary laptop is ineligible for the isolated run. PostgreSQL protocol readiness was verified, and unavailable executable paths correctly leave process identity unknown. See [infrastructure validation and recovery](scripts/infrastructure.md#validation-and-proposed-live-test).
 - Independently validate permanent-laptop compatibility, Windows servicing, and resource consumption.
 - Validate pgvector compatibility with the target PostgreSQL installation.
 - Verify authenticated PostgreSQL access using least-privilege application roles.
