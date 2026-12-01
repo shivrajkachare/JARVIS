@@ -103,9 +103,9 @@ When asking the user to execute a command, give the shell or interface (CMD, Pow
 | Milestone | Scope | Status |
 | --- | --- | --- |
 | 3.1 | Development environment inventory | Completed on the temporary laptop |
-| 3.2 | Dependency and version compatibility validation | Pending |
-| 3.3 | Permanent laptop migration checklist | Pending |
-| 3.4 | Automated environment verification script | Pending |
+| 3.2 | Dependency and version compatibility validation | Assessment completed. Permanent-laptop runtime validation pending. |
+| 3.3 | Permanent laptop migration checklist | Checklist completed. Migration execution pending. |
+| 3.4 | Automated environment verification script | Completed on the temporary laptop with the PostgreSQL configuration hash limitation documented below. Permanent-laptop execution pending. |
 | 3.5 | Infrastructure startup and shutdown scripts | Pending |
 | 3.6 | Microservice boundaries and naming | Pending |
 | 3.7 | Service port allocation | Pending |
@@ -119,6 +119,10 @@ When asking the user to execute a command, give the shell or interface (CMD, Pow
 | 3.15 | Resource-efficient runtime profiles | Pending |
 | 3.16 | Foundation integration testing | Pending |
 | 3.17 | Documentation and GitHub synchronization | Pending |
+
+**Phase 3.4 validation evidence.** The maintainer ran `powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File D:\JARVIS\scripts\verify-environment.ps1` directly on the temporary laptop. The process-scoped policy allowed the normal file entry point and the script returned exit 0. Of 40 checks, 30 passed, zero failed, three warned, five were optional and two were skipped. Live hardware inventory reported the HP Pavilion Gaming Laptop 15-ec2xxx, Windows 11 Home Single Language build 22631, AMD Ryzen 5 5600H with six physical cores and 12 logical processors, NVIDIA GTX 1650 and AMD Radeon graphics, 7.35 GiB visible RAM with 1,331 MiB available, and 50.31 GiB free on C: and 81.89 GiB on D:. The warnings covered available RAM below the planning target, the working-tree change and PostgreSQL non-loopback listener bindings.
+
+The Windows PowerShell 5.1 parser reported zero errors. Earlier simulated logic tests verified exit 1 for missing mandatory dependencies, exit 0 with stopped-service warnings, and exit 2 on an unexpected inventory failure. Read-only snapshots matched for the Kafka configuration, Kafka storage metadata, Git index, listener bindings, PostgreSQL service status and PowerShell policy scopes. PostgreSQL's registered data directory was confirmed, but direct hash reads of `postgresql.conf` and `pg_hba.conf` returned permission denied. A before/after hash comparison of those files remains unverified. The verifier checks listener scope and readiness without reading or modifying PostgreSQL configuration. The permanent laptop still requires an independent run and the migration acceptance checks.
 
 Track these confirmed open activities regardless of milestone numbering:
 
