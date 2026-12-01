@@ -108,7 +108,7 @@ When asking the user to execute a command, give the shell or interface (CMD, Pow
 | 3.4 | Automated environment verification script | Completed on the temporary laptop with the PostgreSQL configuration hash limitation documented below. Permanent-laptop execution pending. |
 | 3.5 | Infrastructure startup and shutdown scripts | Implementation and simulation complete. Isolated live lifecycle acceptance and permanent-laptop validation pending. |
 | 3.6 | Microservice boundaries and naming | Design and final review complete. See [service boundaries](docs/service-boundaries.md). |
-| 3.7 | Service port allocation | Pending |
+| 3.7 | Service port allocation | Design and final review complete. Application listener and permanent-laptop runtime validation pending. See [service ports](docs/service-ports.md). |
 | 3.8 | PostgreSQL data ownership | Pending |
 | 3.9 | REST API conventions | Pending |
 | 3.10 | Kafka event contracts and topic strategy | Pending |
