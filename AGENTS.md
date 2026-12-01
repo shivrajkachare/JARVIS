@@ -110,7 +110,7 @@ When asking the user to execute a command, give the shell or interface (CMD, Pow
 | 3.6 | Microservice boundaries and naming | Design and final review complete. See [service boundaries](docs/service-boundaries.md). |
 | 3.7 | Service port allocation | Design and final review complete. Application listener and permanent-laptop runtime validation pending. See [service ports](docs/service-ports.md). |
 | 3.8 | PostgreSQL data ownership | Design and final review complete. Database integration and permanent-laptop validation pending. See [data ownership](docs/data-ownership.md). |
-| 3.9 | REST API conventions | Pending |
+| 3.9 | REST API conventions | Design and final review complete. Runtime contract validation pending. See [REST API conventions](docs/rest-api-conventions.md). |
 | 3.10 | Kafka event contracts and topic strategy | Pending |
 | 3.11 | Error handling and logging | Pending |
 | 3.12 | Security and configuration management | Pending |
@@ -132,3 +132,9 @@ Track these confirmed open activities regardless of milestone numbering:
 - Verify authenticated PostgreSQL access using least-privilege application roles.
 - Integrate and validate Groq.
 - Define service boundaries, data ownership, and versioned REST and Kafka event contracts before core implementation. Core application implementation has not started.
+
+### Future integration backlog
+
+**Intelligent Job Search and Application Assistant.** Initially evaluate Naukri.com. Planned capabilities include configurable job search preferences, scheduled daily discovery, AI job-description analysis and matching, truthful resume customization, application preparation and authorized submission, duplicate application prevention, permitted profile updates, application and recruiter response tracking, interview reminders, daily reporting, and future dashboard integration.
+
+Use Java Task and Automation for scheduling, duplicate prevention, approvals and audit, Assistant and Conversation for user-facing coordination, AI Intelligence for matching and resume drafts, and approved automation for execution where permitted. Preserve the existing six services. Verify platform terms, permitted integration methods, account authorization and automated-submission feasibility before implementation. External submissions and profile changes require the established Java authorization and approval checks. Never bypass CAPTCHA, access controls or platform restrictions. No Naukri access or implementation was performed in Phase 3.9.
