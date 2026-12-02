@@ -2,6 +2,7 @@
 param([switch]$VerifyRunning)
 
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'IdentityPostgresProcessIdentity.ps1')
 $repo = Split-Path -Parent $PSScriptRoot
 $root = Join-Path $repo 'backend\identity-security\target\identity-postgres-acceptance'
 $data = Join-Path $root 'data'
@@ -66,8 +67,13 @@ if ($pidFile.Count -ne 4 -or $pidFile[0] -notmatch '^[1-9]\d*$' -or
 }
 $serverPid = [int]$pidFile[0]
 $process = Get-CimInstance Win32_Process -Filter "ProcessId=$serverPid"
-if (!$process -or $process.ExecutablePath -ine $postgres -or
-    $process.CommandLine -notmatch ('(?i)(?:^|\s)-D\s+"?' + [regex]::Escape($data) + '"?(?:\s|$)')) {
+if (!$process) {
+    throw 'PostgreSQL executable and data-directory arguments could not be verified.'
+}
+try {
+    Test-PostgresCommandLineIdentity -CommandLine $process.CommandLine -ExecutablePath $process.ExecutablePath `
+        -ExpectedExecutable $postgres -ExpectedDataDirectory $data | Out-Null
+} catch {
     throw 'PostgreSQL executable and data-directory arguments could not be verified.'
 }
 $owner = Invoke-CimMethod -InputObject $process -MethodName GetOwnerSid
