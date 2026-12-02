@@ -105,14 +105,14 @@ def _accept(directory, files, pid, *, java=None):
         now = int(time.time())
         return jwt.encode({
             "iss": "native-fixture", "aud": "ai-intelligence", "act": {"sub": "assistant-conversation"},
-            "sub": subject, "sid": session, "client_id": "nextjs-bff", "jti": str(uuid4()),
+            "sub": subject, "sid": session, "client_id": "next-bff", "jti": str(uuid4()),
             "scope": "generation.create", "resource": conversation, "cnf": {"x5t#S256": fingerprint},
             "iat": now, "nbf": now, "exp": now + (55 if java else 35),
         }, signing, algorithm="RS256", headers={"kid": "fixture", "typ": "jarvis-delegation+jwt"})
 
     authority_check = GenerationSecurity(peer=connector.peer, issuer="native-fixture",
                                          trust_expires=time.time() + (120 if java else 60), keys={"fixture": public},
-                                         clients=frozenset({"nextjs-bff"}))
+                                         clients=frozenset({"next-bff"}))
     journal = JournalFixture()
     calls = []
 

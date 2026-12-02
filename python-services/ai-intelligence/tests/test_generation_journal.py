@@ -12,7 +12,7 @@ from security_contracts.delegation import Grant
 def test_postgres_grant_audit_and_reservation_use_one_transaction():
     async def run():
         ids = [str(uuid4()) for _ in range(7)]
-        grant = Grant(*ids[:3], "nextjs-bff", "assistant-conversation", "ai-intelligence",
+        grant = Grant(*ids[:3], "next-bff", "assistant-conversation", "ai-intelligence",
                       "generation.create", ids[3], 2_000_000_000)
         fingerprint = b"f" * 32
         writes = []

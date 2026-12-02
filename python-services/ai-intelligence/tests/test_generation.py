@@ -100,7 +100,7 @@ class Flow:
         public = key.public_key().public_bytes(serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo)
         security = GenerationSecurity(peer=lambda scope: peer if self.peer_available else None,
                                       issuer="fixture-issuer", trust_expires=time.time() + 120,
-                                      keys={"fixture": public}, clients=frozenset({"nextjs-bff"}))
+                                      keys={"fixture": public}, clients=frozenset({"next-bff"}))
         self.provider = create_provider(ProviderSettings(provider="groq", external_disclosure=True),
                                         environment={"GROQ_API_KEY": "fixture-key"},
                                         transport=httpx.MockTransport(transport))
@@ -119,7 +119,7 @@ class Flow:
         thumbprint = base64.urlsafe_b64encode(hashlib.sha256(b"synthetic-peer").digest()).decode().rstrip("=")
         claims = {
             "iss": "fixture-issuer", "aud": "ai-intelligence", "act": {"sub": "assistant-conversation"},
-            "sub": self.subject, "sid": self.session, "client_id": "nextjs-bff", "jti": str(uuid4()),
+            "sub": self.subject, "sid": self.session, "client_id": "next-bff", "jti": str(uuid4()),
             "scope": "generation.create", "resource": self.body["conversationId"], "cnf": {"x5t#S256": thumbprint},
             "iat": now, "nbf": now, "exp": now + 50,
         }

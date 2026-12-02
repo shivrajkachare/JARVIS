@@ -121,14 +121,14 @@ def test_actual_tls_peer_is_bound_to_rs256_grant_and_forged_headers_have_no_auth
     def token(thumbprint):
         return jwt.encode({
             "iss": "fixture", "aud": "ai-intelligence", "act": {"sub": "assistant-conversation"},
-            "sub": str(uuid4()), "sid": str(uuid4()), "client_id": "nextjs-bff", "jti": str(uuid4()),
+            "sub": str(uuid4()), "sid": str(uuid4()), "client_id": "next-bff", "jti": str(uuid4()),
             "scope": "generation.create", "resource": resource, "cnf": {"x5t#S256": thumbprint},
             "iat": now, "nbf": now, "exp": now + 40,
         }, key, algorithm="RS256", headers={"kid": "fixture", "typ": "jarvis-delegation+jwt"})
 
     security = GenerationSecurity(peer=lambda scope: scope.get("fixture_verified_peer"), issuer="fixture",
                                   trust_expires=now + 90, keys={"fixture": public},
-                                  clients=frozenset({"nextjs-bff"}))
+                                  clients=frozenset({"next-bff"}))
     app = FastAPI()
 
     @app.post("/fixture")
