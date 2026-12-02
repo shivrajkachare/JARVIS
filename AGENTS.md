@@ -182,3 +182,5 @@ Authenticated turn checkpoint. Assistant commits the user message before attempt
 The approved lightweight Java-to-Python HTTPS fixture passed all eight synthetic mTLS cases. The Identity PostgreSQL isolation preflight still rejects the workspace disposable path ACL. Live PostgreSQL, authenticated Kafka and full browser-turn acceptance remain open.
 
 The maintainer passed isolated live Groq acceptance through the existing adapter with GPT-OSS 20B in 996 ms (91 prompt, 15 completion, 106 total tokens). Production provider and full browser-turn acceptance remain gated. See the first authenticated conversation checkpoint.
+
+PostgreSQL readiness recheck. The non-admin runner could not establish trusted control of the proposed disposable directory ancestors. The read-only guard exited 1 on the parent ACL, and the directory remains absent. Independent port, binary, disk and resource checks completed. Use an eligible checkout and obtain a passing private-root guard before approving isolated PostgreSQL startup or migrations. See the first authenticated conversation checkpoint.
