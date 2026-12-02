@@ -142,6 +142,8 @@ Phase 4.4 offline implementation, validation and final review are complete. The 
 
 Phase 4.5 offline implementation and validation are complete for Identity code and session storage, refresh rotation and reuse detection, revocation and current authorization. The offline run passed 55 Identity tests and six foundation contract checks. PostgreSQL migration, grants, concurrency, audit durability and restore acceptance remain gated. See [Identity session foundation](docs/identity-session-foundation.md).
 
+Phase 4.6 offline implementation and validation cover service identity, delegation and protected caller contracts. The offline checks passed 57 Identity tests, four Python delegation checks and six foundation contract checks. Live mutual TLS, trust provisioning, durable replay and audit storage, and authenticated workflow acceptance remain gated. See [service delegation foundation](docs/service-delegation-foundation.md).
+
 Track these confirmed open activities regardless of milestone numbering:
 
 - Complete separately authorized isolated infrastructure lifecycle acceptance on an eligible environment before final foundation acceptance in Phases 3.16–3.17. The temporary laptop is ineligible for the isolated run. PostgreSQL protocol readiness was verified, and unavailable executable paths correctly leave process identity unknown. See [infrastructure validation and recovery](scripts/infrastructure.md#validation-and-proposed-live-test).

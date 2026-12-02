@@ -153,6 +153,35 @@ final class Sessions {
         }
     }
 
+    record Current(UUID subject, UUID session, Instant expires) {}
+
+    Optional<Current> delegationSubject(String compact, String client, String permission) {
+        var registration = clients.repository().findByClientId(client);
+        var claims = registration == null ? null : verified(compact, client, registration.getScopes(), Set.of(permission));
+        if (claims == null) {
+            return Optional.empty();
+        }
+        return transactions.account(claims.account(), work -> {
+            Instant now = clock.instant();
+            var state = work.session(claims.session());
+            if (!now.isBefore(claims.expires()) || !current(work, claims, client, state, now)
+                    || !work.permits(claims.account(), Set.of(permission))) {
+                return Optional.empty();
+            }
+            return Optional.of(new Current(claims.account(), claims.session(),
+                    min(claims.expires(), min(state.idleExpiry(), state.absoluteExpiry()))));
+        });
+    }
+
+    boolean permitsDelegation(UUID subject, UUID session, String client, String permission, Instant expires) {
+        var claims = new Claims(subject, session, Set.of(permission), expires);
+        return transactions.account(subject, work -> {
+            var now = clock.instant();
+            return now.isBefore(expires) && current(work, claims, client, work.session(session), now)
+                    && work.permits(subject, Set.of(permission));
+        });
+    }
+
     boolean logout(String compact, String client, Set<String> allowedScopes) {
         var claims = verified(compact, client, allowedScopes, Set.of());
         return claims != null && transactions.account(claims.account(), work -> {
@@ -200,26 +229,29 @@ final class Sessions {
     }
 
     private boolean current(Work work, Claims claims, String client) {
-        var state = work.session(claims.session());
+        return current(work, claims, client, work.session(claims.session()), clock.instant());
+    }
+
+    private boolean current(Work work, Claims claims, String client, State state, Instant now) {
         var registration = clients.repository().findByClientId(client);
         return state != null && registration != null && state.account().equals(claims.account())
                 && state.client().equals(client) && state.registration().equals(registration.getId())
                 && state.audience().equals(tokens.audience()) && state.scopes().containsAll(claims.scopes())
                 && registration.getScopes().containsAll(claims.scopes())
-                && state.active(work.revision(claims.account()), clock.instant());
+                && state.active(work.revision(claims.account()), now);
     }
 
     private Claims verified(String compact, String client, Set<String> allowed, Set<String> required) {
         try {
             var token = tokens.verify(compact, client, allowed, required);
             return new Claims(UUID.fromString(token.getSubject()), UUID.fromString(token.getClaimAsString("sid")),
-                    Set.of(token.getClaimAsString("scope").split(" ")));
+                    Set.of(token.getClaimAsString("scope").split(" ")), token.getExpiresAt());
         } catch (JwtException | IllegalArgumentException denied) {
             return null;
         }
     }
 
-    private record Claims(UUID account, UUID session, Set<String> scopes) {}
+    private record Claims(UUID account, UUID session, Set<String> scopes, Instant expires) {}
 
     static Renewal newRefresh(Policy policy, Instant now, Instant idle) {
         return new Renewal(new Refresh(UUID.randomUUID(), now, min(now.plus(policy.refresh()), idle), null),

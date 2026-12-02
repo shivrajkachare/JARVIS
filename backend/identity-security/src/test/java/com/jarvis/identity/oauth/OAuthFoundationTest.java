@@ -80,6 +80,159 @@ class OAuthFoundationTest {
     }
 
     @Test
+    void delegationBindsPeerResourceAudienceAndCurrentSessionAndConsumesOnce() throws Exception {
+        var fixture = new SessionFixture();
+        var current = sessions(fixture);
+        var encoder = new NimbusJwtEncoder(new ImmutableJWKSet<>(new JWKSet(signingKey)));
+        var access = current.rotate(CLIENT, clientSecret, fixture.credential).orElseThrow().access().getTokenValue();
+        String actor = "assistant-conversation";
+        var route = new ServiceDelegation.Route(actor, "ai-intelligence", "generate");
+        var otherRoute = new ServiceDelegation.Route(actor, "voice-processing", "generate");
+        var resource = UUID.randomUUID();
+        var authority = certificate(null, null, signingKey, true);
+        var leaf = certificate(authority, actor, otherKey, false);
+        var request = tlsRequest(leaf);
+        var forged = new org.springframework.mock.web.MockHttpServletRequest();
+        forged.setSecure(true);
+        forged.addHeader("X-Forwarded-Client-Cert", actor);
+        forged.addHeader("X-Service-Identity", actor);
+        var deadline = clock.now.plusSeconds(120);
+        var peers = new VerifiedPeers(List.of(authority), java.util.Map.of("urn:jarvis:service:" + actor, actor),
+                deadline, clock);
+        var trust = new DelegationTrust(ISSUER, List.of(signingKey.toPublicJWK()), deadline, clock);
+        var issued = new ArrayList<ServiceDelegation.Grant>();
+        var used = java.util.concurrent.ConcurrentHashMap.<UUID>newKeySet();
+        var failAudit = new java.util.concurrent.atomic.AtomicBoolean();
+        var journal = new ServiceDelegation.Journal() {
+            @Override public void issued(ServiceDelegation.Grant grant) {
+                if (failAudit.get()) { throw new IllegalStateException(); }
+                issued.add(grant);
+            }
+            @Override public boolean useOnce(ServiceDelegation.Grant grant, Instant now) {
+                return !failAudit.get() && used.add(grant.id());
+            }
+        };
+        var rule = new ServiceDelegation.Rule(Set.of(CLIENT), SCOPE);
+        var delegation = new ServiceDelegation(peers, trust, java.util.Map.of(route, rule, otherRoute, rule),
+                current, journal, clock);
+        assertThrows(IllegalArgumentException.class, () -> new ServiceDelegation.Route("ai-intelligence",
+                actor, "generate"));
+        assertTrue(delegation.issue(forged, route, resource, access, CLIENT, encoder, KEY).isEmpty());
+        assertTrue(delegation.issue(request, route, resource, null, CLIENT, encoder, KEY).isEmpty());
+        assertTrue(delegation.issue(request, route, resource, access, "other-bff", encoder, KEY).isEmpty());
+        failAudit.set(true);
+        assertTrue(delegation.issue(request, route, resource, access, CLIENT, encoder, KEY).isEmpty());
+        failAudit.set(false);
+        var token = delegation.issue(request, route, resource, access, CLIENT, encoder, KEY).orElseThrow();
+        assertEquals(SUBJECT, issued.getFirst().subject());
+        assertEquals(SESSION, issued.getFirst().session());
+        assertFalse(delegation.authorize(forged, token, route, resource, grant -> true));
+        assertFalse(delegation.authorize(request, token, otherRoute, resource, grant -> true));
+        assertFalse(delegation.authorize(request, token, route, UUID.randomUUID(), grant -> true));
+        assertFalse(delegation.authorize(request, token, route, resource, grant -> false));
+        assertFalse(delegation.authorize(request, access, route, resource, grant -> true));
+        int signatureStart = token.lastIndexOf('.') + 1;
+        String tampered = token.substring(0, signatureStart)
+                + (token.charAt(signatureStart) == 'A' ? 'B' : 'A') + token.substring(signatureStart + 1);
+        assertFalse(delegation.authorize(request, tampered, route, resource, grant -> true));
+        var unknownKeyTrust = new DelegationTrust(ISSUER, List.of(otherKey.toPublicJWK()), deadline, clock);
+        var unknownKeyReceiver = new ServiceDelegation(peers, unknownKeyTrust, java.util.Map.of(route, rule),
+                current, journal, clock);
+        assertFalse(unknownKeyReceiver.authorize(request, token, route, resource, grant -> true));
+        var differentCertificate = certificate(authority, actor, otherKey, false);
+        assertFalse(delegation.authorize(tlsRequest(differentCertificate), token, route, resource, grant -> true));
+        failAudit.set(true);
+        assertFalse(delegation.authorize(request, token, route, resource, grant -> true));
+        failAudit.set(false);
+        try (var executor = java.util.concurrent.Executors.newFixedThreadPool(2)) {
+            var first = executor.submit(() -> delegation.authorize(request, token, route, resource, grant -> true));
+            var second = executor.submit(() -> delegation.authorize(request, token, route, resource, grant -> true));
+            assertNotEquals(first.get(5, java.util.concurrent.TimeUnit.SECONDS),
+                    second.get(5, java.util.concurrent.TimeUnit.SECONDS));
+        }
+        var outstanding = delegation.issue(request, route, resource, access, CLIENT, encoder, KEY).orElseThrow();
+        fixture.permissions = Set.of();
+        assertFalse(delegation.authorize(request, outstanding, route, resource, grant -> true));
+        fixture.permissions = SCOPES;
+        assertTrue(current.logout(access, CLIENT, SCOPES));
+        assertFalse(delegation.authorize(request, outstanding, route, resource, grant -> true));
+        clock.now = issued.getLast().expires();
+        assertThrows(SecurityException.class,
+                () -> trust.verify(outstanding, peers.client(request), route, resource, null));
+        clock.now = deadline;
+        assertThrows(SecurityException.class, () -> peers.client(request));
+    }
+
+    @Test
+    void peerTrustRejectsUnknownChainWrongIdentityAndExpiredCertificate() throws Exception {
+        String actor = "assistant-conversation";
+        var ca = certificate(null, null, signingKey, true);
+        var otherCa = certificate(null, null, otherKey, true);
+        var peers = new VerifiedPeers(List.of(ca), java.util.Map.of("urn:jarvis:service:" + actor, actor),
+                clock.now.plusSeconds(600), clock);
+        var leaf = certificate(ca, actor, otherKey, false);
+        assertEquals(actor, peers.client(tlsRequest(leaf)).service());
+        assertThrows(SecurityException.class, () -> peers.client(tlsRequest(ca)));
+        assertThrows(SecurityException.class, () -> peers.client(tlsRequest(
+                certificate(ca, "task-automation", otherKey, false))));
+        assertThrows(SecurityException.class, () -> peers.client(tlsRequest(
+                certificate(otherCa, actor, signingKey, false))));
+        clock.now = leaf.getNotAfter().toInstant();
+        assertThrows(SecurityException.class, () -> peers.client(tlsRequest(leaf)));
+    }
+
+    private org.springframework.mock.web.MockHttpServletRequest tlsRequest(java.security.cert.X509Certificate leaf) {
+        var request = new org.springframework.mock.web.MockHttpServletRequest();
+        request.setSecure(true);
+        request.setAttribute("jakarta.servlet.request.X509Certificate", new java.security.cert.X509Certificate[] {leaf});
+        return request;
+    }
+
+    private java.security.cert.X509Certificate certificate(java.security.cert.X509Certificate ca, String service,
+            RSAKey key, boolean authority) throws Exception {
+        var signature = new org.bouncycastle.asn1.x509.AlgorithmIdentifier(
+                org.bouncycastle.asn1.pkcs.PKCSObjectIdentifiers.sha256WithRSAEncryption,
+                org.bouncycastle.asn1.DERNull.INSTANCE);
+        var name = new org.bouncycastle.asn1.x500.X500Name("CN=offline-" + key.getKeyID());
+        var tbs = new org.bouncycastle.asn1.x509.V3TBSCertificateGenerator();
+        tbs.setSerialNumber(new org.bouncycastle.asn1.ASN1Integer(new java.math.BigInteger(
+                UUID.randomUUID().toString().replace("-", ""), 16)));
+        tbs.setSignature(signature);
+        tbs.setIssuer(ca == null ? name : org.bouncycastle.asn1.x500.X500Name.getInstance(
+                ca.getSubjectX500Principal().getEncoded()));
+        tbs.setStartDate(new org.bouncycastle.asn1.x509.Time(java.util.Date.from(clock.now.minusSeconds(300))));
+        tbs.setEndDate(new org.bouncycastle.asn1.x509.Time(java.util.Date.from(clock.now.plusSeconds(authority ? 900 : 300))));
+        tbs.setSubject(name);
+        tbs.setSubjectPublicKeyInfo(org.bouncycastle.asn1.x509.SubjectPublicKeyInfo.getInstance(
+                key.toRSAPublicKey().getEncoded()));
+        var extensions = new org.bouncycastle.asn1.x509.ExtensionsGenerator();
+        extensions.addExtension(org.bouncycastle.asn1.x509.Extension.basicConstraints, true,
+                new org.bouncycastle.asn1.x509.BasicConstraints(authority));
+        extensions.addExtension(org.bouncycastle.asn1.x509.Extension.keyUsage, true,
+                new org.bouncycastle.asn1.x509.KeyUsage(authority
+                        ? org.bouncycastle.asn1.x509.KeyUsage.keyCertSign
+                        : org.bouncycastle.asn1.x509.KeyUsage.digitalSignature));
+        if (!authority) {
+            extensions.addExtension(org.bouncycastle.asn1.x509.Extension.extendedKeyUsage, false,
+                    new org.bouncycastle.asn1.x509.ExtendedKeyUsage(org.bouncycastle.asn1.x509.KeyPurposeId.id_kp_clientAuth));
+            extensions.addExtension(org.bouncycastle.asn1.x509.Extension.subjectAlternativeName, false,
+                    new org.bouncycastle.asn1.x509.GeneralNames(new org.bouncycastle.asn1.x509.GeneralName(
+                            org.bouncycastle.asn1.x509.GeneralName.uniformResourceIdentifier,
+                            "urn:jarvis:service:" + service)));
+        }
+        tbs.setExtensions(extensions.generate());
+        var body = tbs.generateTBSCertificate();
+        var signer = java.security.Signature.getInstance("SHA256withRSA");
+        signer.initSign((ca == null ? key : (ca.getSubjectX500Principal().getName().equals("CN=offline-" + KEY)
+                ? signingKey : otherKey)).toRSAPrivateKey());
+        signer.update(body.getEncoded());
+        var encoded = new org.bouncycastle.asn1.DERSequence(new org.bouncycastle.asn1.ASN1Encodable[] {
+                body, signature, new org.bouncycastle.asn1.DERBitString(signer.sign())}).getEncoded();
+        return (java.security.cert.X509Certificate) java.security.cert.CertificateFactory.getInstance("X.509")
+                .generateCertificate(new java.io.ByteArrayInputStream(encoded));
+    }
+
+    @Test
     void clientPolicyAcceptsOnlyExplicitConfidentialCodeClients() {
         var good = registration(CLIENT, REDIRECT, AuthorizationGrantType.AUTHORIZATION_CODE);
         var repository = new OAuthClients(List.of(good)).repository();
