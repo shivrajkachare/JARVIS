@@ -1,0 +1,95 @@
+# Approved incremental implementation and acceptance roadmap
+
+The approved sequence preserves the approved milestone numbering and requirements. Phase 3.16 is partial. Phase 3.5 still requires isolated live lifecycle acceptance, and Phase 3.17 remains pending. No Phase 4 implementation or live acceptance was performed here. [Current acceptance cases](foundation-integration-tests.md) · [Runtime profile design](runtime-profiles.md)
+
+## Approved sequencing decision
+
+Phase 3.16 requires actual protected routes, identity and delegation, migration and transaction behavior, durable event processing, claims and memory barriers. Those capabilities are outside the six health-only foundations. If all Phase 3 acceptance is treated as a prerequisite for implementing any Phase 4 code, the roadmap deadlocks. Likewise, the Phase 3.15 profile design alone cannot satisfy the permanent-laptop runtime orchestration gate.
+
+The maintainer approved narrowly scoped offline implementation behind disabled authenticated profiles while Phase 3 remains open. Keep every existing case attached to its acceptance gate. Foundational integrations can run as soon as their owners, drivers, test credentials and isolated resources are available. Defer only the specific unexecutable tests, with their existing identifiers and dependencies intact.
+
+| Gate | Evidence required | What it permits |
+| --- | --- | --- |
+| Foundation implementation | Six independent service shells and safe defaults. Existing Java and Python component evidence | Contracts, domain code and fixtures can be developed locally |
+| Foundation contract validation | Six static checks, previous component and process evidence, and final corrected Java artifact smoke | Confidence in the foundation contract. Authenticated workloads remain gated |
+| Infrastructure lifecycle acceptance | LIFE-01 and LIFE-02 on eligible isolated resources, under the existing Phase 3.5 procedure | Confirms ownership, recovery and operator procedures. Authenticated application use has its own gates |
+| Security implementation acceptance | Numbered Identity work below, verified trust, durable state, protocol negatives and relevant consumer enforcement | Enables approved synthetic protected slices once their own gates pass |
+| Incremental service integration | Apply original case IDs to each implemented protected slice with its actual dependencies | Evidence for the tested slice only. Preserve outstanding variants of shared cases |
+| Final foundation acceptance | Mandatory Phase 3.5, all applicable Phase 3.16 cases, permanent target evidence, then Phase 3.17 documentation and synchronization | Accept the foundation against its defined scope |
+| Final application acceptance | Feature-specific end-to-end, negative, recovery and deployment/security review using the real feature boundary | Consider operational rollout only after applicable approvals. Real sensitive actions remain subject to Java authority, fresh claims and audit |
+
+Approved incremental order: develop Identity offline while the host owner locates eligible infrastructure. Run PROC-03 once one isolated JVM has adequate headroom and permission. Run LIFE-01 then LIFE-02 independently of application code. In parallel with controlled Identity acceptance, prepare the isolated PostgreSQL and authenticated Kafka tests. Implement and validate the protected conversation/memory and task/desktop slices incrementally. Validate voice as its own optional path and orchestration on the permanent target after the corresponding slices are implemented. Reconcile all gates before final foundation acceptance.
+
+## Classification of the 27 deferred cases
+
+Codes mark cumulative prerequisites. **E** is an eligible isolated test environment. **L** additionally requires the mandatory Phase 3.5 lifecycle procedure and authority when an infrastructure lifecycle operation is part of the case. **S** is provisioned test trust. **I** is implemented Identity and Security. **A** is Assistant. **M** is AI Intelligence or memory. **V** is Voice. **T** is Task. **D** is Desktop. **O** is runtime orchestration. **P** is permanent-laptop validation. **DB** is isolated PostgreSQL. **K** is authenticated Kafka. The original matrix still governs procedures, permissions and cleanup.
+
+No member of the 27-case matrix can execute on the current foundation with resource headroom alone. **PROC-03** is a separate outstanding check, executable on the existing foundation with corrected JARs, verified free loopback ports, sufficient headroom for one JVM and approval for one-at-a-time startup and cleanup. It is not counted among the 27.
+
+| Case | Categories | Earliest executable checkpoint and scope |
+| --- | --- | --- |
+| REST-01 | E, S, I, A, T, DB | 4.6 plus protected Assistant and Task policy clients and Task routes. First Java policy hop may run earlier independently |
+| REST-02 | E, S, I, A, M, V, T, D, DB | 4.6 plus each implemented call edge. Complete after generation, transcription and outbound Desktop claim paths all pass |
+| REST-03 | E, S, I, A, M, V, T, D | 4.6 with the first protected peers. Repeat for each applicable transport and receiver, including Python and Next.js as applicable |
+| REST-04 | E, S, I, A, T, DB | Identity issuer and verifier negatives at 4.4. Full case at 4.6 with protected callers, session state and current revoked-grant checks |
+| REST-05 | E, S, I, A, T, DB | 4.6 plus authorized Assistant and Task owned-resource routes. Cover both owners |
+| REST-06 | E, S, I, A, M, V, T | 4.6 plus the first outbound client with deadline and retry behavior. Repeat by implemented edge using inert dependency faults |
+| REST-07 | E, S, I, A, T, DB | 4.6 plus durable idempotency on Assistant and Task mutation routes. Exercise each owner |
+| KAF-01 | E, S, I, A, M, T, D, DB, K | Protected conversation outbox and projection for the first direction. Complete after Task dispatch and Desktop journal/results pass |
+| KAF-02 | E, S, K | Authenticated broker and ACL fixture available. Approved test principals and synthetic records suffice before application code. Service behavior is covered by KAF-01 |
+| KAF-03 | E, S, I, A, M, T, D, DB, K | First implemented durable outbox/consumer pair. Repeat across conversation, dispatch and result paths |
+| KAF-04 | E, S, I, A, M, T, D, DB, K | First durable consumer with checkpoint and dedupe. Complete after exercising AI, Task and Desktop consumption |
+| KAF-05 | E, L, S, I, A, M, T, D, DB, K | After LIFE-01/02 and an authorized outage window. Run against each implemented durable transport path |
+| KAF-06 | E, S, I, A, M, T, D, DB, K | First implemented quarantine and replay path. Repeat across consumer owners with deletion and execution safety checks |
+| PG-01 | E, S, I, A, T, M, DB | 4.2 for Identity. Add Assistant, Task and AI owner-specific connections before closing the case |
+| PG-02 | E, S, I, A, T, M, DB | 4.2 for Identity Flyway and role negatives. Complete after each owner migration, including the reviewed AI migration path |
+| PG-03 | E, S, I, A, T, M, DB | First implemented Assistant, Task or AI durable transaction. Complete atomicity coverage for all three |
+| PG-04 | E, S, I, A, T, M, DB | 4.2/4.5 for Identity restore and newer revocations. Complete once the other durable stores and replay barriers can be reconciled |
+| PG-05 | E, S, M, DB, P | If vector retrieval is selected, after the AI extension migration and isolated target compatibility/restore are ready |
+| SAFE-01 | E, S, I, T, DB | 4.6 plus immutable Task approvals and claim-state validation. An inert claimant is sufficient |
+| SAFE-02 | E, S, I, T, D, DB | 4.6 plus the Task claim and Desktop final-begin flow with a synthetic worker and inert effect adapter |
+| SAFE-03 | E, S, I, T, D, DB, K | Task dispatch plus Desktop journal, inert effect boundary, results and Task reconciliation implemented |
+| SAFE-04 | E, S, I, T, D, DB | Identity audit fault at 4.2/4.5. Full case after Task durable audit and Desktop pre-/post-effect journal boundaries exist |
+| SAFE-05 | E, S, I, A, M, DB, K | Authorized memory event flow with durable deletion barriers, restart and restore fixtures |
+| SAFE-06 | E, S, I, A, M, DB | 4.6 plus Assistant revision/consent checks and AI retrieval or provider fixture. Race revocation between retrieval and disclosure |
+| LIFE-01 | E, L | As soon as a test host passes the Phase 3.5 preflight and the owner separately authorizes lifecycle operations |
+| LIFE-02 | E, L | After LIFE-01 establishes ownership, with a separate approved recovery and persistence window |
+| RUN-01 | E, L, S, I, A, M, V, T, D, O, P; DB, K by slice | After LIFE-01/02 and implementation of each selected workflow and its ownership-aware orchestration. Verify each approved target profile separately |
+
+## Eligible environment for Phase 3.5
+
+| Requirement | Minimum and acceptance evidence |
+| --- | --- |
+| Host and resources | Authorized Windows host or isolated environment with Windows PowerShell 5.1, Java 21, Kafka 4.4.0, the approved Python 3.12 probe environment with confluent-kafka, PostgreSQL 18 and `pg_isready`. Plan for **2 GiB available at idle and at least 1 GiB during the run**, with paging, CPU and timeout monitoring. Disk must hold the independent broker and database data, retained backup/recovery copies and expected growth. Set a measured free-space floor before copying |
+| Broker | No other Kafka JVM, including the existing POC broker, even on a different port. Use a previously initialized disposable Kafka storage copy and separate backup. Match configuration and storage identity to that copy. Reserve collision-free IPv4 loopback broker and controller ports |
+| PostgreSQL | Dedicated stopped test service, distinct service registration and test data directory, correct service identity and separate loopback port. Existing service and data remain under their owner's control |
+| Ownership and control | Existing non-elevated account authority to query, start and stop the exact test service and to see executable paths, creation times, command lines and listener ancestry. Reserve a checkout with no stale ownership state and check parent/child lineage and config identity. An accepting protocol or PID alone is insufficient |
+| Isolation and cleanup | Confirm source and test paths are distinct. Retain a source metadata/config baseline and recoverable copies. Use the approved status and dry-run commands first. Verify repeated start keeps the same owned instances, graceful shutdown releases process and listeners, and restart proves persistence. Preserve ownership and logs on ambiguity. Only the owner reconciles unknown instances. No forced stop or source storage changes |
+
+**Established blockers:** The temporary laptop remains ineligible. It has no identified dedicated PostgreSQL test service, the operating account lacks the required executable path visibility, and the existing PostgreSQL bind limitations remain documented. Kafka being stopped in the last verified state does not remove those blockers or qualify the host. The last resource sample was 691 MiB available, below the combined planning threshold. The PostgreSQL identity investigation was not repeated.
+
+**Verify on a candidate:** Authorizations and support, currently running broker processes, visibility before and during startup, free ports, actual RAM/paging/disk budget, dedicated data copies, and safe rollback. The permanent laptop is a capacity target and is not yet qualified as a lifecycle test host. Prefer an independently permitted environment. [Existing isolated procedure](../scripts/infrastructure.md#validation-and-proposed-live-test)
+
+## Approved Phase 4 Identity and Security sequence
+
+The Java shell currently has a deny-by-default security chain and health endpoints. It issues no tokens and has no database client. Keep its synthetic foundation profile isolated. The implementation profile stays closed until its required configuration and verified trust are present. Use the existing Identity deployment as the OAuth authorization server. Select compatible supported Spring Security OAuth authorization-server/resource-server modules, PostgreSQL JDBC and Flyway components, and a maintained Argon2 provider only after review. Dependency selection and approval remain separate.
+
+| Checkpoint | Depends on | Scope and offline evidence | Additional requirements and acceptance linkage |
+| --- | --- | --- | --- |
+| **4.1 Domain, authorization policy and configuration contract** | Approved sequencing and task-specific authorization | Model account states, controlled one-time maintainer provisioning, registered clients, roles/permissions, deny-by-default policy, session and audit invariants. Design typed configuration, protected secret references and fail-closed startup. Test with fakes, synthetic settings and an injected clock | Decisions on account lifecycle, least privilege and audit retention. No live dependencies to develop |
+| **4.2 Owned persistence, migration and audit** | 4.1 | Design Identity-owned tables, transaction boundaries, audit append path and rollback fixtures. Unit-test repository contracts and audit failure behavior | Reviewed JDBC/Flyway, isolated PostgreSQL, verified TLS and independent owner, migration, runtime and backup roles. Validate Identity portion of PG-01/02/04 and pre-effect audit failure for SAFE-04. Audit durability and migration behavior require real PostgreSQL |
+| **4.3 Controlled provisioning and password verification** | 4.1 for isolated development, 4.2 for persistence acceptance | Implement controlled bootstrap/recovery, generic login failures, bounded throttling and verification, per-password Argon2id salts, reviewed work factors and rehash on successful sign-in. Test invalid, disabled, repeated and contention cases | Reviewed encoder/provider and isolated store for audit/provisioning. Start at the documented 19 MiB, two iterations, parallelism one, then benchmark without reducing the security baseline |
+| **4.4 OAuth authorization and access-token validation** | 4.1 and 4.3, plus 4.2 for durable flow | Implement Authorization Code with PKCE S256, exact redirects, client registration, state and one-time code binding. Next.js confidential client, future mobile public client. Reject implicit and password grants. Use scoped asymmetric RS256 access tokens, explicit token type, algorithm allowlist and exact issuer/audience. Test invalid code, verifier, redirect, token signature, issuer, audience, timing and scope | Review supported OAuth modules and protect signing material. Separately authorize disposable keys, issuer/callback setup and approved HTTPS. Run token-validation portion of REST-04. Browser/client acceptance also requires implemented Next.js session and callback behavior |
+| **4.5 Refresh families, revocation and current policy** | 4.2 and 4.4 | Implement opaque refresh credentials with protected digests, one-time rotation, atomic reuse detection, logout, recovery invalidation, bounded session lifetimes and roles/permissions with current resource policy. Test race, expiry, lost response and failure with controlled clocks and stores | Real PostgreSQL concurrency, audit and restore checks. Verify reuse revokes the family and privileged requests require current authorization even with an unexpired JWT. Finish Identity-specific PG-04 and REST-04 evidence |
+| **4.6 Verified peer identity and delegation** | 4.4 and 4.5 | Enforce mTLS and explicit route allowlists, peer-bound scoped delegation and freshness at Java authorization boundaries. Exercise negative policy and trust-configuration cases with in-process fixtures | Provision trust out of band. Prove verified distinctions between peers in Java, Python and Next.js at applicable boundaries. Test forged forwarded identity, incorrect SAN/chain, replay and stale trust. Run REST-03 and enable REST-01/02/04/05/06/07 and SAFE cases only as their downstream components become available |
+
+For 4.4 and 4.6, validate cold start with trust distributed out of band, bounded key overlap, key retirement, stale trust rejection and recovery after revocation. For 4.4 browser acceptance, verify Next.js keeps tokens server-side and uses protected cookies, CSRF controls and session-bound callbacks. Test applicable mobile behavior when mobile exists. Retain the foundation profile while these protected flows are unavailable.
+
+Pair 4.1 with the offline transaction and audit design from 4.2. Pair 4.2 database acceptance with 4.3 provisioning once the same dedicated store and security fixtures are authorized. Pair 4.4 and 4.5 implementation where one coherent session/token model avoids rework, while recording OAuth negatives and refresh concurrency as separate gates. Develop 4.6 configuration and verification in parallel once the delegation contract is agreed. Keep live mTLS cross-runtime proof independent. Credential provisioning, migration and lifecycle windows require separate authorization from offline implementation. Preserve offline trust bootstrap and the acyclic REST graph. [Security design](security-and-configuration.md) · [Java foundation](java-foundation.md) · [Service boundaries](service-boundaries.md)
+
+## Maintainer decisions and risks
+
+1. Confirm scope for each subsequent implementation task and authorize runtime acceptance independently. The sequencing decision grants no deployment authority.
+2. Nominate the Phase 3.5 host and responsible operators. Separately approve test infrastructure provisioning, database roles and migrations, lifecycle actions, fault injection, recovery and eventual target benchmarks.
+3. Approve test-key custody and operator procedures, account bootstrap and recovery, exact token lifetimes and policies, client registration and audit retention. Confirm cross-runtime authenticated peer visibility before choosing the deployment approach.
+4. Keep the profile closed where trust, fresh authorization, owned state or audit cannot be verified. Resource pressure, migration compatibility and ambiguous restores remain unresolved. A restored state or lost response must not revive expired credentials, stale memory or uncertain effects. Final application acceptance also requires feature-specific permission and adapter validation before real actions.

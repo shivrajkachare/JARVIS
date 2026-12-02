@@ -124,6 +124,8 @@ When asking the user to execute a command, give the shell or interface (CMD, Pow
 
 The Windows PowerShell 5.1 parser reported zero errors. Earlier simulated logic tests verified exit 1 for missing mandatory dependencies, exit 0 with stopped-service warnings, and exit 2 on an unexpected inventory failure. Read-only snapshots matched for the Kafka configuration, Kafka storage metadata, Git index, listener bindings, PostgreSQL service status and PowerShell policy scopes. PostgreSQL's registered data directory was confirmed, but direct hash reads of `postgresql.conf` and `pg_hba.conf` returned permission denied. A before/after hash comparison of those files remains unverified. The verifier checks listener scope and readiness without reading or modifying PostgreSQL configuration. The permanent laptop still requires an independent run and the migration acceptance checks.
 
+The [approved incremental implementation and acceptance roadmap](docs/implementation-acceptance-roadmap.md) allows offline Phase 4 work while Phase 3 acceptance remains open. Existing milestone statuses and acceptance gates still apply. Infrastructure, credential provisioning and operational acceptance require separate authorization.
+
 Track these confirmed open activities regardless of milestone numbering:
 
 - Complete separately authorized isolated infrastructure lifecycle acceptance on an eligible environment before final foundation acceptance in Phases 3.16–3.17. The temporary laptop is ineligible for the isolated run. PostgreSQL protocol readiness was verified, and unavailable executable paths correctly leave process identity unknown. See [infrastructure validation and recovery](scripts/infrastructure.md#validation-and-proposed-live-test).
