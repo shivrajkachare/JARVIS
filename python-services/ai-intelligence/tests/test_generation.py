@@ -377,3 +377,20 @@ def test_deletion_after_dispatch_reservation_stops_the_provider_send(signing_key
             assert (await flow.submit(client)).status_code == 403
             assert len(flow.journal.dispatched) == 1
     asyncio.run(run())
+
+def test_protected_composition_requires_native_connector_and_future_trust():
+    from ai_intelligence.app import compose_generation
+    from ai_intelligence.native_tls import NativeTlsConnector
+
+    async def check(connector, trust_expires):
+        async with compose_generation(connector=connector, issuer="https://identity.example.test",
+                                      trust_expires=trust_expires, signing_keys={}, clients=frozenset(),
+                                      connect=lambda: None, policy=lambda *_: None, fingerprint_key=b"x" * 32,
+                                      provider_settings=ProviderSettings(), environment={}):
+            pytest.fail("Incomplete composition was accepted")
+
+    with pytest.raises(ValueError, match="bindings are incomplete"):
+        asyncio.run(check(object(), time.time() + 60))
+    connector = NativeTlsConnector(ca_file="fixture", certificate="fixture", private_key="fixture")
+    with pytest.raises(ValueError, match="bindings are incomplete"):
+        asyncio.run(check(connector, time.time() - 60))

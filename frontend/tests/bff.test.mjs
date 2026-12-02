@@ -115,9 +115,12 @@ function fixture(options = {}) {
     assert.equal(init.method, "POST");
     const key = init.headers["Idempotency-Key"];
     assert.ok(key);
+    if (operation === "message.create") assert.equal(init.headers.Prefer, "respond-with-generation");
     if (!mutations.has(key)) mutations.set(key, operation === "conversation.create"
       ? { id: conversationId, status: "ACTIVE", revision: 1, createdAt: date, updatedAt: date }
-      : { ...message, text: JSON.parse(init.body).text });
+      : { user: { ...message, text: JSON.parse(init.body).text }, generationState: options.generationState ?? "completed",
+        reply: options.generationState ? null : { ...message, id: crypto.randomUUID(), position: 2,
+          role: "ASSISTANT", text: "Synthetic test reply" } });
     return { status: 201, body: mutations.get(key) };
   });
   const config = { origin, issuer, clientId: "next-bff", audience: "assistant",
@@ -309,7 +312,10 @@ test("authenticated chat binds assertions to operation and resource and preserve
   const b = await f.bff.append(request(path, options), f.conversationId);
   assert.equal(a.status, 201);
   assert.equal(b.status, 201);
-  assert.deepEqual(await a.json(), await b.json());
+  const turn = await a.json();
+  assert.deepEqual(turn, await b.json());
+  assert.equal(turn.generationState, "completed");
+  assert.equal(turn.reply.role, "ASSISTANT");
   assert.equal(f.mutations.size, 2);
   assert.equal((await f.bff.history(request(path, { cookie }), f.conversationId)).status, 200);
   assert.equal((await f.bff.append(request(path, { ...options, headers: { ...options.headers, "x-csrf-token": "bad" } }),

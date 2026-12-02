@@ -33,7 +33,8 @@ final class Conversations {
     }
 
     // Created by a trusted adapter from authenticated claims, never from request fields.
-    record Actor(UUID subject, String caller) {
+    record Actor(UUID subject, String caller, CallerAssertionVerifier.Assertion proof) {
+        Actor(UUID subject, String caller) { this(subject, caller, null); }
         Actor {
             if (subject == null || caller == null || !caller.matches("[a-z][a-z0-9._-]{0,79}")) {
                 throw new Failure(Error.DENIED);
@@ -363,7 +364,7 @@ final class Conversations {
         if (key == null || !key.matches("[A-Za-z0-9_-]{16,128}")) {
             throw new Failure(Error.INVALID);
         }
-        return new Request(actor, action, target, digest(key));
+        return new Request(new Actor(actor.subject(), actor.caller()), action, target, digest(key));
     }
 
     private static void match(Replay existing, Replay proposed) {

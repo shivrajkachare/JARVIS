@@ -31,3 +31,9 @@ export interface ProblemDetails {
   detail: string;
   requestId: string;
 }
+
+export interface TurnReceipt {
+  user: AssistantMessage;
+  generationState: "completed" | "pending" | "failed" | "uncertain";
+  reply: AssistantMessage | null;
+}

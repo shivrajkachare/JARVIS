@@ -80,6 +80,49 @@ class ConversationWorkflowTest {
     }
 
     @Test
+    void optedInHttpSubmissionPersistsBeforeGenerationAndReconcilesTheSameExecution() throws Exception {
+        var ai = new AiGeneration(conversations, new AiGeneration.Authority() {
+            @Override public String issue(AiGeneration.Scope scope, Duration remaining) {
+                assertEquals(scope.messageId(), scope.correlationId());
+                assertEquals(USER_TEXT, conversations.message(owner.actor(), scope.conversationId(), 1).text());
+                return "fixture.scoped.grant";
+            }
+            @Override public boolean mayComplete(AiGeneration.Scope scope) { return true; }
+        }, new AiHttpClient((http, handler) -> {
+            var output = outbound(http);
+            assertEquals(output.path("messageId").asString(), output.path("correlationId").asString());
+            return deliveries.get() == 1
+                    ? CompletableFuture.failedFuture(new HttpTimeoutException("synthetic timeout"))
+                    : answer(output, "synthetic reply");
+        }, URI.create("https://offline.invalid")), Duration.ofSeconds(5));
+        mvc = MockMvcBuilders.standaloneSetup(new ConversationController(conversations,
+                (request, operation, resource) -> request.getUserPrincipal() instanceof Verified caller
+                        ? new Conversations.Actor(caller.actor().subject(), caller.actor().caller(),
+                                new CallerAssertionVerifier.Assertion(UUID.randomUUID(), caller.actor().subject(),
+                                        UUID.randomUUID(), resource, operation, "fixture-bff",
+                                        java.time.Instant.now().plusSeconds(30))) : null,
+                new PageTokens(KeyGenerator.getInstance("AES").generateKey()), Optional.of(ai))).build();
+        var uncertain = generationSubmission();
+        assertEquals("uncertain", uncertain.path("generationState").asString());
+        assertTrue(uncertain.path("reply").isNull());
+        assertEquals(1, deliveries.get());
+        var completed = generationSubmission();
+        assertEquals("completed", completed.path("generationState").asString());
+        assertEquals("synthetic reply", completed.path("reply").path("text").asString());
+        assertEquals(uncertain.path("user").path("id"), completed.path("user").path("id"));
+        assertEquals(completed, generationSubmission());
+        assertEquals(2, deliveries.get());
+        assertEquals(2, history().size());
+    }
+
+    private JsonNode generationSubmission() throws Exception {
+        return JSON.readTree(mvc.perform(post(location + "/messages").principal(owner).header("Idempotency-Key", TURN_KEY)
+                .header("Prefer", "respond-with-generation").contentType("application/json")
+                .content(JSON.writeValueAsString(Map.of("text", USER_TEXT))))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsByteArray());
+    }
+
+    @Test
     void storesUserAndAssistantMessagesAndReplaysDuplicateSubmissionWithoutAnotherAiCall() throws Exception {
         var accepted = submit();
         var ai = generation((request, handler) -> answer(outbound(request), "synthetic reply"));
@@ -236,7 +279,7 @@ class ConversationWorkflowTest {
             assertEquals(USER_TEXT, body.path("text").asString());
             assertEquals(5, body.size());
             assertEquals(body.path("messageId").asString(), request.headers().firstValue("Idempotency-Key").orElseThrow());
-            assertEquals(CORRELATION.toString(), body.path("correlationId").asString());
+            assertEquals(request.headers().firstValue("X-Correlation-Id").orElseThrow(), body.path("correlationId").asString());
             return body;
         } catch (Exception failure) {
             throw new AssertionError(failure);

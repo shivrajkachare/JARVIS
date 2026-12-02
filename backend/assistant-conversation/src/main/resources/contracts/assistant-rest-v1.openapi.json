@@ -124,7 +124,7 @@
       "post": {
         "operationId": "submitUserMessage",
         "description": "Requires user-message submission and ownership.",
-        "parameters": [{"$ref":"#/components/parameters/Key"}],
+        "parameters": [{"$ref":"#/components/parameters/Key"},{"name":"Prefer","in":"header","description":"Opt in to a bounded generation attempt after the user message commits. Repeat only with the same Idempotency-Key to reconcile the same execution.","schema":{"const":"respond-with-generation"}}],
         "requestBody": {
           "required": true,
           "content": {
@@ -134,8 +134,9 @@
         "responses": {
           "201": {
             "description": "Stored user message or replay",
-            "content": {"application/json":{"schema":{"$ref":"#/components/schemas/Message"}}},
+            "content": {"application/json":{"schema":{"oneOf":[{"$ref":"#/components/schemas/Message"},{"$ref":"#/components/schemas/TurnReceipt"}]}}},
             "headers": {
+              "Preference-Applied": {"schema":{"const":"respond-with-generation"}},
               "Location": {"schema":{"type":"string","format":"uri-reference"}},
               "X-Request-Id": {"schema":{"type":"string","format":"uuid"}},
               "X-Correlation-Id": {"schema":{"type":"string","format":"uuid"}},
@@ -267,6 +268,7 @@
       }
     },
     "schemas": {
+      "TurnReceipt": {"type":"object","required":["user","generationState","reply"],"properties":{"user":{"$ref":"#/components/schemas/Message"},"generationState":{"enum":["pending","completed","failed","uncertain"]},"reply":{"oneOf":[{"$ref":"#/components/schemas/Message"},{"type":"null"}]}}},
       "Conversation": {
         "type": "object",
         "required": ["id","status","revision","createdAt","updatedAt"],

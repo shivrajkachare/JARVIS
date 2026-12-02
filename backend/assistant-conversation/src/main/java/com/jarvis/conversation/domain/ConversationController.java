@@ -56,11 +56,20 @@ final class ConversationController {
     private final Conversations conversations;
     private final VerifiedCaller callers;
     private final PageTokens tokens;
+    private final java.util.Optional<AiGeneration> generation;
+    record TurnView(MessageView user, String generationState, MessageView reply) {}
 
     ConversationController(Conversations conversations, VerifiedCaller callers, PageTokens tokens) {
+        this(conversations, callers, tokens, java.util.Optional.empty());
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    ConversationController(Conversations conversations, VerifiedCaller callers, PageTokens tokens,
+                           java.util.Optional<AiGeneration> generation) {
         this.conversations = conversations;
         this.callers = callers;
         this.tokens = tokens;
+        this.generation = generation;
     }
 
     @PostMapping
@@ -114,10 +123,35 @@ final class ConversationController {
     @PostMapping("/{id}/messages")
     ResponseEntity<?> append(HttpServletRequest request, @PathVariable("id") String id) {
         return handle(request, "message.create", ignored -> uuid(id), call -> {
+            var preference = header(request, "Prefer");
             var row = conversations.append(call.actor(), uuid(id), Role.USER, text(request), key(request));
-            return ResponseEntity.created(URI.create(BASE + "/" + row.conversation() + "/messages/" + row.position()))
-                    .body(new MessageView(row));
+            var created = ResponseEntity.created(URI.create(BASE + "/" + row.conversation() + "/messages/" + row.position()));
+            if (!"respond-with-generation".equals(preference)) return created.body(new MessageView(row));
+            return created.header("Preference-Applied", "respond-with-generation").body(generateTurn(call.actor(), row));
         });
+    }
+
+    private TurnView generateTurn(Actor actor, Message row) {
+        String state = "failed";
+        if (generation.isPresent()) {
+            try {
+                // The committed user message ID is the stable outbound execution and correlation ID.
+                var reply = generation.orElseThrow().generate(actor, row.conversation(), row.id(), row.position(), row.id());
+                return new TurnView(new MessageView(row), "completed", new MessageView(reply));
+            } catch (AiGeneration.Failure failure) {
+                state = switch (failure.code) {
+                    case UPSTREAM_PENDING -> "pending";
+                    case UPSTREAM_DENIED, NOT_DELIVERED -> "failed";
+                    default -> "uncertain";
+                };
+            } catch (Failure failure) {
+                // A completed reply may have committed even when the commit acknowledgement was lost.
+                state = failure.code == Error.UNAVAILABLE ? "uncertain" : "failed";
+            }
+        }
+        // Never return a captured message snapshot after deletion or revocation.
+        var visible = conversations.message(actor, row.conversation(), row.position());
+        return new TurnView(new MessageView(visible), state, null);
     }
 
     @GetMapping("/{id}/messages/{position}")

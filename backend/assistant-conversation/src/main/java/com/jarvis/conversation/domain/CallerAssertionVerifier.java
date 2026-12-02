@@ -166,7 +166,7 @@ final class CallerAssertionVerifier {
                     || !clock.instant().isBefore(assertion.expires())) {
                 return null;
             }
-            return new Conversations.Actor(assertion.subject(), BFF);
+            return new Conversations.Actor(assertion.subject(), BFF, assertion);
         } catch (RuntimeException denied) {
             return null;
         }

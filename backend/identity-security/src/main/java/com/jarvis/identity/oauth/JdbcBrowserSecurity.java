@@ -81,8 +81,20 @@ final class JdbcBrowserSecurity implements BrowserLogin.FailureAudit {
         Objects.requireNonNull(replayAudit);
         return new ServiceDelegation.Journal() {
             @Override public void issued(ServiceDelegation.Grant grant) { appendIssuance(grant); }
+            @Override public java.util.Optional<ServiceDelegation.Grant> lookupIssued(UUID id) { return lookup(id); }
             @Override public boolean useOnce(ServiceDelegation.Grant grant, Instant at) { return replayAudit.test(grant, at); }
         };
+    }
+
+    private java.util.Optional<ServiceDelegation.Grant> lookup(UUID id) {
+        return db.execute(() -> db.jdbc().query("""
+                SELECT subject_id, session_id, resource_id, actor, audience, operation, oauth_client, expires_at
+                FROM identity.delegation_issuance_audit WHERE grant_id = ? AND expires_at > clock_timestamp()
+                """, (row, index) -> new ServiceDelegation.Grant(id, row.getObject("subject_id", UUID.class),
+                row.getObject("session_id", UUID.class), row.getObject("resource_id", UUID.class),
+                new ServiceDelegation.Route(row.getString("actor"), row.getString("audience"), row.getString("operation")),
+                row.getString("oauth_client"), row.getObject("expires_at", java.time.OffsetDateTime.class).toInstant()),
+                id).stream().findFirst());
     }
 
     private void appendIssuance(ServiceDelegation.Grant grant) {

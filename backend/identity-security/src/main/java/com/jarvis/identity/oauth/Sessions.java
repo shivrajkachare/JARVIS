@@ -174,11 +174,15 @@ final class Sessions {
     }
 
     boolean permitsDelegation(UUID subject, UUID session, String client, String permission, Instant expires) {
-        var claims = new Claims(subject, session, Set.of(permission), expires);
+        return permitsDelegation(subject, session, client, Set.of(permission), expires);
+    }
+
+    boolean permitsDelegation(UUID subject, UUID session, String client, Set<String> permissions, Instant expires) {
+        var claims = new Claims(subject, session, permissions, expires);
         return transactions.account(subject, work -> {
             var now = clock.instant();
             return now.isBefore(expires) && current(work, claims, client, work.session(session), now)
-                    && work.permits(subject, Set.of(permission));
+                    && work.permits(subject, permissions);
         });
     }
 

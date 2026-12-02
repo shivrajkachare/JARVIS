@@ -195,6 +195,22 @@ final class IdentityHttp {
         });
     }
 
+    @PostMapping(path = "/api/v1/auth/ai-generation", consumes = FORM)
+    ResponseEntity<?> generation(HttpServletRequest request) {
+        return guarded(() -> {
+            requirePeer(request, ASSISTANT);
+            requireForm(request, Set.of("grant", "resource", "action"));
+            var source = uuid(request, "grant");
+            var resource = uuid(request, "resource");
+            return switch (parameter(request, "action")) {
+                case "issue" -> headers(200).body(Map.of("assertion", binding.delegation()
+                        .issueGeneration(request, source, resource, binding.encoder(), binding.signingKey())));
+                case "current" -> decision(binding.delegation().permitsGeneration(request, source, resource));
+                default -> oauthError(400, "invalid_request");
+            };
+        });
+    }
+
     private ServiceDelegation.Route route(HttpServletRequest request) {
         var operation = parameter(request, "operation");
         if (!binding.assistantOperations().contains(operation)) throw new SecurityException();

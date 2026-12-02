@@ -77,3 +77,33 @@ def create_app() -> FastAPI:
         return {"status": "NOT_READY"}
 
     return app
+
+@asynccontextmanager
+async def compose_generation(*, connector, issuer, trust_expires, signing_keys, clients,
+                             connect, policy, fingerprint_key, provider_settings, environment):
+    """Assemble an accepted native TLS runtime without changing the default health app."""
+    from .generation import GenerationReceiver
+    from .generation_journal import PostgresJournal
+    from .generation_security import GenerationSecurity
+    from .groq_provider import create_provider
+    from .native_tls import NativeTlsConnector
+    from .prompts import PromptSettings
+    from time import time
+
+    if (not isinstance(connector, NativeTlsConnector) or not callable(connect)
+            or not callable(policy) or not isinstance(fingerprint_key, bytes)
+            or len(fingerprint_key) < 32 or environment is None
+            or not isinstance(trust_expires, (int, float)) or not trust_expires > time()):
+        raise ValueError("Protected generation bindings are incomplete")
+    security = GenerationSecurity(peer=connector.peer, issuer=issuer, trust_expires=trust_expires,
+                                  keys=signing_keys, clients=clients)
+    prompts = PromptSettings(context_budget=provider_settings.context_budget,
+                             max_completion_tokens=provider_settings.max_completion_tokens)
+    provider = create_provider(provider_settings, environment=environment)
+    try:
+        app = create_app()
+        GenerationReceiver(security=security, journal=PostgresJournal(connect), provider=provider,
+                           policy=policy, fingerprint_key=fingerprint_key, prompts=prompts).install(app)
+        yield app
+    finally:
+        await provider.aclose()

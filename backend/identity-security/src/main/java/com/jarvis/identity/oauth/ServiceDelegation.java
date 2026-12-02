@@ -52,6 +52,7 @@ final class ServiceDelegation {
     interface Journal {
         void issued(Grant grant);
         boolean useOnce(Grant grant, Instant now);
+        default Optional<Grant> lookupIssued(UUID id) { return Optional.empty(); }
     }
 
     private final VerifiedPeers peers;
@@ -78,31 +79,64 @@ final class ServiceDelegation {
             if (resource == null || !AccessTokens.isUuid(resource.toString())) throw denied();
             var rule = rule(route, peer, client);
             return sessions.delegationSubject(userToken, client, rule.permission())
-                    .map(identity -> {
-                        var now = clock.instant().truncatedTo(ChronoUnit.SECONDS);
-                        var expiry = Sessions.min(now.plus(LIFETIME), Sessions.min(identity.expires(),
-                                Sessions.min(peer.expires(), trust.expires()))).truncatedTo(ChronoUnit.SECONDS);
-                        var id = UUID.randomUUID();
-                        var claims = JwtClaimsSet.builder().issuer(trust.issuer()).audience(List.of(route.audience()))
-                                .id(id.toString()).subject(identity.subject().toString()).issuedAt(now).notBefore(now)
-                                .expiresAt(expiry).claim("sid", identity.session().toString())
-                                .claim("act", Map.of("sub", peer.service())).claim("scope", route.operation())
-                                .claim("client_id", client).claim("resource", resource.toString())
-                                .claim("cnf", Map.of("x5t#S256", peer.thumbprint())).build();
-                        var header = JwsHeader.with(SignatureAlgorithm.RS256).type(TYPE).keyId(signingKey).build();
-                        var compact = encoder.encode(JwtEncoderParameters.from(header, claims)).getTokenValue();
-                        var grant = trust.verify(compact, peer, route, resource, signingKey);
-                        if (!id.equals(grant.id()) || !identity.subject().equals(grant.subject())
-                                || !identity.session().equals(grant.session()) || !client.equals(grant.client())
-                                || !expiry.equals(grant.expires())) {
-                            throw denied();
-                        }
-                        journal.issued(grant);
-                        return compact;
-                    });
+                    .map(identity -> sign(peer, route, resource, client, identity, encoder, signingKey));
         } catch (RuntimeException failure) {
             return Optional.empty();
         }
+    }
+
+    private String sign(VerifiedPeers.Peer peer, Route route, UUID resource, String client, Sessions.Current identity,
+                        JwtEncoder encoder, String signingKey) {
+        var now = clock.instant().truncatedTo(ChronoUnit.SECONDS);
+        var expiry = Sessions.min(now.plus(LIFETIME), Sessions.min(identity.expires(),
+                Sessions.min(peer.expires(), trust.expires()))).truncatedTo(ChronoUnit.SECONDS);
+        var id = UUID.randomUUID();
+        var claims = JwtClaimsSet.builder().issuer(trust.issuer()).audience(List.of(route.audience()))
+                .id(id.toString()).subject(identity.subject().toString()).issuedAt(now).notBefore(now)
+                .expiresAt(expiry).claim("sid", identity.session().toString())
+                .claim("act", Map.of("sub", peer.service())).claim("scope", route.operation())
+                .claim("client_id", client).claim("resource", resource.toString())
+                .claim("cnf", Map.of("x5t#S256", peer.thumbprint())).build();
+        var header = JwsHeader.with(SignatureAlgorithm.RS256).type(TYPE).keyId(signingKey).build();
+        var compact = encoder.encode(JwtEncoderParameters.from(header, claims)).getTokenValue();
+        var grant = trust.verify(compact, peer, route, resource, signingKey);
+        if (!id.equals(grant.id()) || !identity.subject().equals(grant.subject())
+                || !identity.session().equals(grant.session()) || !client.equals(grant.client())
+                || !expiry.equals(grant.expires())) {
+            throw denied();
+        }
+        journal.issued(grant);
+        return compact;
+    }
+
+    private static final Route GENERATE = new Route("assistant-conversation", "ai-intelligence", "generation.create");
+    private static final Route SUBMIT = new Route("nextjs-bff", "assistant-conversation", "message.create");
+
+    private Grant generationSource(HttpServletRequest request, UUID id, UUID resource) {
+        var peer = peers.client(request);
+        if (!GENERATE.actor().equals(peer.service())) throw denied();
+        var grant = journal.lookupIssued(id).orElseThrow(ServiceDelegation::denied);
+        if (!SUBMIT.equals(grant.route()) || !resource.equals(grant.resource())) throw denied();
+        var generation = rule(GENERATE, peer, grant.client());
+        var source = rules.get(SUBMIT);
+        var now = clock.instant();
+        if (source == null || !source.clients().contains(grant.client()) || !now.isBefore(trust.expires())
+                || !now.isBefore(grant.expires())
+                || !sessions.permitsDelegation(grant.subject(), grant.session(), grant.client(),
+                        Set.copyOf(List.of(source.permission(), generation.permission())), grant.expires())) {
+            throw denied();
+        }
+        return grant;
+    }
+
+    boolean permitsGeneration(HttpServletRequest request, UUID source, UUID resource) {
+        return generationSource(request, source, resource) != null;
+    }
+
+    String issueGeneration(HttpServletRequest request, UUID source, UUID resource, JwtEncoder encoder, String signingKey) {
+        var grant = generationSource(request, source, resource);
+        var identity = new Sessions.Current(grant.subject(), grant.session(), grant.expires());
+        return sign(peers.client(request), GENERATE, resource, grant.client(), identity, encoder, signingKey);
     }
 
     boolean permitsIssuance(HttpServletRequest request, Route route, String userToken, String client) {

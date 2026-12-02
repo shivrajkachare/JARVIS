@@ -3,7 +3,7 @@ import { createSecureContext } from "node:tls";
 import type { Assistant } from "./bff";
 
 type Trust = { ca: string; cert: string; key: string };
-type Call = { method: "GET" | "POST"; headers?: Record<string, string>; body?: string };
+type Call = { method: "GET" | "POST"; headers?: Record<string, string>; body?: string; timeoutMs?: number };
 
 const maxResponse = 256 * 1024;
 const maxRequest = 100_000;
@@ -29,7 +29,7 @@ export function createHttpsTransport(origin: string, trust: Trust) {
         method: call.method,
         agent,
         maxHeaderSize: 8192,
-        signal: AbortSignal.timeout(timeoutMs),
+        signal: AbortSignal.timeout(Math.min(call.timeoutMs ?? timeoutMs, 12_000)),
         headers: { ...call.headers, ...(call.body === undefined ? {} : { "Content-Length": bytes }) },
       }, incoming => {
         const status = incoming.statusCode ?? 0;
@@ -128,18 +128,30 @@ export function createAssistant(send: ReturnType<typeof createHttpsTransport>): 
       const headers: Record<string, string> = { Authorization: "Bearer " + assertion, Accept: "application/json" };
       if (collection) headers["X-Delegation-Resource"] = resource;
       if (idempotencyKey !== undefined) headers["Idempotency-Key"] = idempotencyKey;
-      if (text !== undefined) headers["Content-Type"] = "application/json";
+      if (text !== undefined) {
+        headers["Content-Type"] = "application/json";
+        headers.Prefer = "respond-with-generation";
+      }
       const method = operation.endsWith(".create") ? "POST" : "GET";
       const { status, body } = await send(path + (operation === "message.list" ? "?limit=10" + (cursor ? "&cursor=" + encodeURIComponent(cursor) : "") : cursor ? "?cursor=" + encodeURIComponent(cursor) : ""), {
-        method, headers, body: text === undefined ? undefined : JSON.stringify({ text }),
+        method, headers, timeoutMs: text === undefined ? undefined : 12_000, body: text === undefined ? undefined : JSON.stringify({ text }),
       });
       if (status !== (method === "GET" ? 200 : 201)) return { status: status >= 200 && status < 300 ? 503 : status };
       const read = collection ? conversation : message;
-      const validated = method === "GET" ? page(body, read) : read(body);
-      if (operation === "message.create" && (!("role" in validated) || validated.role !== "USER")) {
-        throw new Error("Invalid submitted message.");
+      if (operation === "message.create") {
+        const raw = object(body);
+        const user = message(raw.user);
+        const state = raw.generationState;
+        if (user.role !== "USER" || user.text !== text
+            || (state !== "completed" && state !== "pending" && state !== "failed" && state !== "uncertain")) {
+          throw new Error("Invalid generation receipt.");
+        }
+        const reply = state === "completed" ? message(raw.reply) : null;
+        if ((reply && (reply.role !== "ASSISTANT" || reply.position <= user.position || reply.id === user.id))
+            || (!reply && raw.reply !== null)) throw new Error("Invalid generation reply.");
+        return { status, body: { user, generationState: state, reply } };
       }
-      return { status, body: validated };
+      return { status, body: method === "GET" ? page(body, read) : read(body) };
     },
   };
 }

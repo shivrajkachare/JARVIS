@@ -53,6 +53,12 @@ public final class PasswordAuthentication {
         dummyVerifier = hashing.enroll("synthetic unavailable account".toCharArray());
     }
 
+    public static PasswordAuthentication using(javax.sql.DataSource ownedDatabase, java.time.Clock clock) {
+        var hashing = new PasswordHashing(PasswordHashing.Settings.BASELINE);
+        var throttle = new AttemptThrottle(clock, java.time.Duration.ofMinutes(1), 5, 15, 4096);
+        return new PasswordAuthentication(hashing, throttle, JdbcCredentialStore.create(ownedDatabase, hashing, clock), 1);
+    }
+
     /**
      * Takes ownership of the supplied password buffer. The account key must be canonical and
      * the source key must come from trusted ingress, independent of caller-chosen headers.

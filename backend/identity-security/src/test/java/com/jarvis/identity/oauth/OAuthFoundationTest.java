@@ -267,18 +267,23 @@ class OAuthFoundationTest {
                 "urn:jarvis:service:assistant-conversation", "assistant-conversation"), deadline, clock);
         var trust = new DelegationTrust(ISSUER, List.of(signingKey.toPublicJWK()), deadline, clock);
         var route = new ServiceDelegation.Route("nextjs-bff", "assistant-conversation", "conversation.list");
+        var submit = new ServiceDelegation.Route("nextjs-bff", "assistant-conversation", "message.create");
+        var generate = new ServiceDelegation.Route("assistant-conversation", "ai-intelligence", "generation.create");
         var issuedGrants = new ArrayList<ServiceDelegation.Grant>();
-        var delegation = new ServiceDelegation(peers, trust, java.util.Map.of(route,
-                new ServiceDelegation.Rule(Set.of(CLIENT), SCOPE)), current, new ServiceDelegation.Journal() {
+        var rule = new ServiceDelegation.Rule(Set.of(CLIENT), SCOPE);
+        var delegation = new ServiceDelegation(peers, trust, java.util.Map.of(route, rule, submit, rule, generate, rule), current, new ServiceDelegation.Journal() {
                     @Override public void issued(ServiceDelegation.Grant grant) { issuedGrants.add(grant); }
                     @Override public boolean useOnce(ServiceDelegation.Grant grant, Instant at) { return false; }
+                    @Override public java.util.Optional<ServiceDelegation.Grant> lookupIssued(UUID id) {
+                        return issuedGrants.stream().filter(grant -> grant.id().equals(id)).findFirst();
+                    }
                 }, clock);
         var approved = new java.util.concurrent.atomic.AtomicBoolean();
         var controller = new IdentityHttp(new IdentityHttp.Bindings((request, authorization) ->
                 approved.get() ? new IdentityHttp.ApprovedLogin(
                         new com.jarvis.identity.credential.PasswordAuthentication.VerifiedLogin(SUBJECT, 3),
                         clock.instant().minusSeconds(1)) : null, flow(), current, delegation, peers,
-                encoder, KEY, ISSUER, CLIENT, SCOPES, Set.of("conversation.list"), clock));
+                encoder, KEY, ISSUER, CLIENT, SCOPES, Set.of("conversation.list", "message.create"), clock));
         var mvc = org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup(controller).build();
         var authorize = org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/oauth2/authorize")
                 .secure(true).param("response_type", "code").param("client_id", CLIENT)
@@ -330,9 +335,25 @@ class OAuthFoundationTest {
         check.setAttribute("jakarta.servlet.request.X509Certificate", new java.security.cert.X509Certificate[] {bff});
         assertEquals(403, controller.assertionCurrent(check).getStatusCode().value());
         check.setAttribute("jakarta.servlet.request.X509Certificate", new java.security.cert.X509Certificate[] {assistant});
+        var generation = tlsRequest(assistant);
+        generation.setParameter("action", "issue");
+        generation.setParameter("resource", resource.toString());
+        generation.setParameter("grant", grant.id().toString());
+        assertEquals(403, controller.generation(generation).getStatusCode().value());
+        call.setParameter("operation", "message.create");
+        assertEquals(200, controller.assertion(call).getStatusCode().value());
+        generation.setParameter("grant", issuedGrants.getLast().id().toString());
+        assertEquals(200, controller.generation(generation).getStatusCode().value());
+        assertEquals(generate, issuedGrants.getLast().route());
+        generation.setParameter("resource", UUID.randomUUID().toString());
+        assertEquals(403, controller.generation(generation).getStatusCode().value());
+        generation.setParameter("resource", resource.toString());
+        generation.setParameter("action", "current");
+        assertEquals(204, controller.generation(generation).getStatusCode().value());
         var logout = tlsRequest(bff);
         logout.addHeader("Authorization", "Bearer " + access);
         assertEquals(204, controller.logout(logout).getStatusCode().value());
+        assertEquals(403, controller.generation(generation).getStatusCode().value());
         assertEquals(403, controller.assertionCurrent(check).getStatusCode().value());
         assertEquals(403, controller.assertion(call).getStatusCode().value());
     }

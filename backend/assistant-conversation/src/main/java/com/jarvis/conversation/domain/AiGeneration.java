@@ -14,7 +14,7 @@ final class AiGeneration {
     static final String SCOPE = "generation.create";
     static final String PATH = "/api/v1/generation-requests";
 
-    enum Error { UPSTREAM_UNAVAILABLE, UPSTREAM_TIMEOUT, INVALID_UPSTREAM_RESPONSE, UPSTREAM_DENIED }
+    enum Error { UPSTREAM_UNAVAILABLE, UPSTREAM_TIMEOUT, INVALID_UPSTREAM_RESPONSE, UPSTREAM_DENIED, UPSTREAM_PENDING, NOT_DELIVERED }
 
     static final class Failure extends RuntimeException {
         final Error code;
@@ -37,6 +37,7 @@ final class AiGeneration {
 
         // Recheck current permission and consent separately before committing the output.
         boolean mayComplete(Scope scope);
+        default boolean mayComplete(Scope scope, Duration remaining) { return mayComplete(scope); }
     }
 
     interface Client {
@@ -69,7 +70,7 @@ final class AiGeneration {
             var scope = new Scope(user, conversation, messageId, source.revision(), correlation);
             remaining(deadline);
             if (source.completed() != null) {
-                checkCompletion(scope);
+                checkCompletion(scope, remaining(deadline));
                 return source.completed();
             }
             String grant;
@@ -85,7 +86,7 @@ final class AiGeneration {
             try {
                 var current = conversations.generationSource(user, conversation, messageId, position);
                 if (current.completed() != null) {
-                    checkCompletion(new Scope(user, conversation, messageId, current.revision(), correlation));
+                    checkCompletion(new Scope(user, conversation, messageId, current.revision(), correlation), remaining(deadline));
                     return current.completed();
                 }
                 if (current.revision() != source.revision()) {
@@ -94,7 +95,7 @@ final class AiGeneration {
                 var request = new Request(1, conversation, messageId, correlation, current.user().text());
                 var answer = client.generate(request, grant, remaining(deadline));
                 remaining(deadline);
-                checkCompletion(scope);
+                checkCompletion(scope, remaining(deadline));
                 remaining(deadline);
                 return conversations.completeGeneration(user, conversation, messageId, position, source.revision(),
                         answer);
@@ -105,13 +106,13 @@ final class AiGeneration {
                 backoff(deadline);
             }
         }
-        throw new Failure(Error.UPSTREAM_UNAVAILABLE);
+        throw new Failure(Error.NOT_DELIVERED);
     }
 
-    private void checkCompletion(Scope scope) {
+    private void checkCompletion(Scope scope, Duration remaining) {
         boolean allowed;
         try {
-            allowed = authority.mayComplete(scope);
+            allowed = authority.mayComplete(scope, remaining);
         } catch (RuntimeException failure) {
             throw new Conversations.Failure(Conversations.Error.UNAVAILABLE);
         }

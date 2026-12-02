@@ -75,7 +75,7 @@ final class AiHttpClient implements AiGeneration.Client {
     public String generate(AiGeneration.Request request, String delegation, Duration remaining)
             throws AiGeneration.BeforeDelivery {
         var message = request(request, delegation, remaining);
-        var pending = transport.send(message, info -> new BoundedBody(info.statusCode() == 200));
+        var pending = transport.send(message, info -> new BoundedBody(info.statusCode() == 200 || info.statusCode() == 409));
         try {
             var response = pending.get(remaining.toNanos(), TimeUnit.NANOSECONDS);
             return decode(request, response.statusCode(), response.headers().allValues("Content-Type"),
@@ -111,6 +111,7 @@ final class AiHttpClient implements AiGeneration.Client {
         switch (status) {
             case 401, 403 -> throw new AiGeneration.Failure(UPSTREAM_DENIED);
             case 429, 503 -> throw new AiGeneration.Failure(UPSTREAM_UNAVAILABLE);
+            case 409 -> throw conflict(contentType, body);
             case 504 -> throw new AiGeneration.Failure(UPSTREAM_TIMEOUT);
             case 200 -> { }
             default -> throw new AiGeneration.Failure(status >= 500 ? UPSTREAM_UNAVAILABLE : INVALID_UPSTREAM_RESPONSE);
@@ -140,9 +141,23 @@ final class AiHttpClient implements AiGeneration.Client {
         }
     }
 
+    private static AiGeneration.Failure conflict(List<String> contentType, byte[] body) {
+        if (contentType.size() == 1 && body.length <= MAX_BODY) {
+            try {
+                if (body.length > 0 && MediaType.APPLICATION_PROBLEM_JSON.equalsTypeAndSubtype(MediaType.parseMediaType(contentType.getFirst()))
+                        && "GENERATION_PENDING".equals(JSON.readTree(body).path("code").asString())) {
+                    return new AiGeneration.Failure(UPSTREAM_PENDING);
+                }
+            } catch (IllegalArgumentException | tools.jackson.core.JacksonException ignored) {
+                // Ambiguous responses are reconciled under the original execution ID.
+            }
+        }
+        return new AiGeneration.Failure(INVALID_UPSTREAM_RESPONSE);
+    }
+
     static final class ResponseTooLarge extends IOException {}
 
-    private static final class BoundedBody implements HttpResponse.BodySubscriber<byte[]> {
+    static final class BoundedBody implements HttpResponse.BodySubscriber<byte[]> {
         private final HttpResponse.BodySubscriber<byte[]> delegate = HttpResponse.BodySubscribers.ofByteArray();
         private final boolean keepBody;
         private Flow.Subscription subscription;

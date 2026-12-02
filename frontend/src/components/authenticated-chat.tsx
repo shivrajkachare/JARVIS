@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import type { AssistantMessage, Conversation, ConversationPage } from "@/types/assistant";
+import type { AssistantMessage, Conversation, ConversationPage, TurnReceipt } from "@/types/assistant";
 
 const base = "/api/v1/conversations";
 type MessagePage = { items: AssistantMessage[]; nextCursor: string | null };
@@ -27,6 +27,7 @@ export default function AuthenticatedChat() {
   const [cursor, setCursor] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
   const [retryMessage, setRetryMessage] = useState(false);
+  const [generation, setGeneration] = useState("");
   const running = useRef(false);
   const createKey = useRef<string | null>(null);
   const messageKey = useRef<string | null>(null);
@@ -110,11 +111,20 @@ export default function AuthenticatedChat() {
     void run(async () => {
       messageKey.current ??= crypto.randomUUID();
       setRetryMessage(true);
-      const message = await call<AssistantMessage>(base + "/" + active + "/messages", {
+      setGeneration("");
+      const turn = await call<TurnReceipt>(base + "/" + active + "/messages", {
         method: "POST", headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf, "Idempotency-Key": messageKey.current },
         body: JSON.stringify({ text: draft }),
       });
-      setMessages(items => [...items.filter(item => item.id !== message.id), message].sort((a, b) => a.position - b.position));
+      const received = turn.reply ? [turn.user, turn.reply] : [turn.user];
+      setMessages(items => [...new Map([...items, ...received].map(item => [item.id, item])).values()]
+        .sort((a, b) => a.position - b.position));
+      if (turn.generationState === "pending" || turn.generationState === "uncertain") {
+        setGeneration(turn.generationState === "pending" ? "Your message is saved. The reply is pending."
+          : "Your message is saved. The reply could not be confirmed.");
+        return;
+      }
+      if (turn.generationState === "failed") setGeneration("Your message is saved. A reply is unavailable.");
       messageKey.current = null;
       setRetryMessage(false);
       setDraft("");
@@ -142,6 +152,7 @@ export default function AuthenticatedChat() {
     <section className="conversation-content" aria-label="Authenticated chat" aria-busy={busy}>
       {busy && <p role="status">Loading...</p>}
       {error && <p role="alert">{error}</p>}
+      {csrf && generation && <p role="status">{generation}</p>}
       {needsLogin && <form action="/api/auth/login" method="post"><button type="submit">Sign in with JARVIS Identity</button></form>}
       {csrf && <>
         <nav aria-label="Conversations">
@@ -166,7 +177,7 @@ export default function AuthenticatedChat() {
             <label htmlFor="backend-message">Message</label>
             <textarea id="backend-message" value={draft} disabled={busy || retryMessage}
               onChange={event => setDraft(event.target.value)} maxLength={4000} />
-            <button type="submit" disabled={busy || !draft.trim()}>{retryMessage ? "Retry message" : "Send message"}</button>
+            <button type="submit" disabled={busy || !draft.trim()}>{retryMessage ? "Check submission and reply" : "Send message"}</button>
           </form>
         </>}
       </>}
