@@ -13,7 +13,7 @@ import java.util.UUID;
 /** Task authority boundary. Its inputs must originate from an authenticated Java ingress. */
 final class Tasks {
     enum State { PENDING, APPROVED, REJECTED, REVOKED, EXPIRED, CANCELLED }
-    enum Operation { READ, CREATE, REVISE, DECIDE, REVOKE, EXPIRE, CANCEL }
+    enum Operation { LIST, READ, CREATE, REVISE, DECIDE, REVOKE, EXPIRE, CANCEL }
     enum Decision { APPROVE, REJECT }
     enum Error { INVALID, DENIED, NOT_FOUND, CONFLICT, STALE, UNAVAILABLE }
 
@@ -79,14 +79,24 @@ final class Tasks {
         this.clock = Objects.requireNonNull(clock);
     }
 
+    java.util.List<Task> list(UUID owner, UUID after, int limit) {
+        if (owner == null) throw fail(Error.DENIED);
+        if (limit < 1 || limit > 100) throw fail(Error.INVALID);
+        check(owner, Operation.LIST, null, null);
+        return store.transact(work -> work.list(owner, after, limit).stream().map(task -> {
+            if (!owner.equals(task.owner())) throw fail(Error.UNAVAILABLE);
+            check(owner, Operation.READ, task.id(), task.revision());
+            return view(task);
+        }).toList());
+    }
+
     Task read(UUID owner, UUID id) {
         if (owner == null) throw fail(Error.DENIED);
         if (id == null) throw fail(Error.INVALID);
         return store.transact(work -> {
             var task = owned(work, owner, id);
             check(owner, Operation.READ, id, task.revision());
-            var state = effectiveState(task, now());
-            return state == task.state() ? task : new Task(task.id(), owner, task.revision(), state, null);
+            return view(task);
         });
     }
 
@@ -194,7 +204,12 @@ final class Tasks {
         return task;
     }
 
-    private static State effectiveState(Task task, Instant at) {
+    private Task view(Task task) {
+        var state = effectiveState(task, now());
+        return state == task.state() ? task : transition(task, state, null);
+    }
+
+    static State effectiveState(Task task, Instant at) {
         return switch (task.state()) {
             case PENDING -> at.isBefore(task.revision().expiresAt()) ? State.PENDING : State.EXPIRED;
             case APPROVED -> task.approvalExpiresAt() != null && at.isBefore(task.approvalExpiresAt())

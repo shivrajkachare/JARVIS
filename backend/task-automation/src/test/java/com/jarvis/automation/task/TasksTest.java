@@ -134,7 +134,7 @@ class TasksTest {
     private record RevisionKey(UUID owner, UUID task, long revision) {}
     private record CommandKey(UUID owner, String digest) {}
 
-    private static final class Fixture implements TaskStore, TaskStore.Work {
+    static final class Fixture implements TaskStore, TaskStore.Work {
         private Map<Owned, Task> tasks = new HashMap<>();
         private Map<RevisionKey, Revision> revisions = new HashMap<>();
         private Map<CommandKey, Replay> commands = new HashMap<>();
@@ -162,6 +162,11 @@ class TasksTest {
         }
         @Override public Replay reserve(UUID owner, String hash, String fingerprint) {
             return commands.putIfAbsent(new CommandKey(owner, hash), new Replay(fingerprint, null));
+        }
+        @Override public List<Task> list(UUID owner, UUID after, int limit) {
+            return tasks.values().stream().filter(t -> t.owner().equals(owner))
+                    .filter(t -> after == null || t.id().toString().compareTo(after.toString()) > 0)
+                    .sorted(java.util.Comparator.comparing(t -> t.id().toString())).limit(limit).toList();
         }
         @Override public Task lock(UUID owner, UUID id) { return tasks.get(new Owned(owner, id)); }
         @Override public Revision revision(UUID owner, UUID id, long number) {

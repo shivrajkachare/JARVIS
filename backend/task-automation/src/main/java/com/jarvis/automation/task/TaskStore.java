@@ -11,6 +11,7 @@ interface TaskStore {
     interface Work {
         Replay reserve(UUID owner, String keyDigest, String fingerprint);
         Task lock(UUID owner, UUID id);
+        java.util.List<Task> list(UUID owner, UUID after, int limit);
         Revision revision(UUID owner, UUID id, long number);
         void insert(Task task);
         void update(Task task, boolean appendRevision);

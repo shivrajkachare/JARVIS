@@ -33,11 +33,15 @@ final class JdbcTaskStore implements TaskStore {
     }
 
     static JdbcTaskStore using(DataSource source) {
+        return new JdbcTaskStore(new JdbcTemplate(source), transactions(source));
+    }
+
+    static TransactionOperations transactions(DataSource source) {
         var tx = new TransactionTemplate(new JdbcTransactionManager(source));
         tx.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
         tx.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
         tx.setTimeout(5);
-        return new JdbcTaskStore(new JdbcTemplate(source), tx);
+        return tx;
     }
 
     @Override
@@ -48,6 +52,8 @@ final class JdbcTaskStore implements TaskStore {
             throw fail(Error.UNAVAILABLE);
         }
     }
+
+    Task lockInTransaction(UUID owner, UUID id) { return new Transaction().lock(owner, id); }
 
     private final class Transaction implements Work {
         @Override
@@ -82,6 +88,21 @@ final class JdbcTaskStore implements TaskStore {
             var action = revision(owner, id, row.revision());
             if (action == null) throw fail(Error.UNAVAILABLE);
             return new Task(id, owner, action, row.state(), row.approvalExpiresAt());
+        }
+
+        @Override
+        public List<Task> list(UUID owner, UUID after, int limit) {
+            String where = after == null ? "" : " AND t.task_id > ?";
+            Object[] args = after == null ? new Object[]{owner, limit} : new Object[]{owner, after, limit};
+            return jdbc.query("""
+                    SELECT t.task_id, t.state, t.approval_expires_at, r.revision, r.operation, r.target_id,
+                           r.parameters_digest, r.expires_at
+                    FROM task_automation.task t JOIN task_automation.task_revision r
+                      ON (r.owner_id, r.task_id, r.revision) = (t.owner_id, t.task_id, t.current_revision)
+                    WHERE t.owner_id = ?
+                    """ + where + " ORDER BY t.task_id LIMIT ?", (row, n) -> new Task(
+                    row.getObject("task_id", UUID.class), owner, readRevision(row),
+                    State.valueOf(row.getString("state")), instant(row, "approval_expires_at")), args);
         }
 
         @Override
