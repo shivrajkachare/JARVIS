@@ -1,0 +1,79 @@
+import logging
+from contextlib import asynccontextmanager
+from http import HTTPStatus
+from uuid import uuid4
+
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from starlette.exceptions import HTTPException
+
+from .diagnostics import event
+from .settings import SERVICE, VERSION
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    event(logging.INFO, "service.started", "Local health available. Protected workloads unavailable")
+    try:
+        yield
+    finally:
+        event(logging.INFO, "service.stopped", "Shutdown complete")
+
+
+def problem(request: Request, status: int, code: str, detail: str, headers=None) -> JSONResponse:
+    return JSONResponse(
+        status_code=status,
+        content={
+            "type": "about:blank",
+            "title": HTTPStatus(status).phrase,
+            "status": status,
+            "code": code,
+            "detail": detail,
+            "requestId": request.state.request_id,
+        },
+        media_type="application/problem+json",
+        headers=headers,
+    )
+
+
+def create_app() -> FastAPI:
+    app = FastAPI(
+        title=SERVICE, version=VERSION, lifespan=lifespan,
+        openapi_url=None, docs_url=None, redoc_url=None, redirect_slashes=False,
+    )
+
+    @app.middleware("http")
+    async def response_policy(request: Request, call_next):
+        request.state.request_id = str(uuid4())
+        try:
+            response = await call_next(request)
+        except Exception:
+            event(
+                logging.ERROR, "http.failed", "Request failed",
+                request_id=request.state.request_id,
+            )
+            response = problem(request, 500, "INTERNAL_ERROR", "Request failed")
+        response.headers["X-Request-Id"] = request.state.request_id
+        response.headers["Cache-Control"] = "no-store"
+        return response
+
+    @app.exception_handler(HTTPException)
+    async def handle_http(request: Request, exc: HTTPException):
+        return problem(request, exc.status_code, f"HTTP_{exc.status_code}",
+                       "Requested operation is unavailable", exc.headers)
+
+    @app.exception_handler(RequestValidationError)
+    async def handle_validation(request: Request, exc: RequestValidationError):
+        return problem(request, 400, "INVALID_REQUEST", "Request validation failed")
+
+    @app.get("/health/live")
+    @app.get("/api/v1/health")
+    async def liveness():
+        return {"status": "UP"}
+
+    @app.get("/health/ready", status_code=503)
+    async def readiness():
+        return {"status": "NOT_READY"}
+
+    return app

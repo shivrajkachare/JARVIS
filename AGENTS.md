@@ -115,8 +115,8 @@ When asking the user to execute a command, give the shell or interface (CMD, Pow
 | 3.11 | Error handling and logging | Design and final review complete. Runtime conformance, redaction and fault-injection tests pending. See [error handling and logging](docs/error-handling-and-logging.md). |
 | 3.12 | Security and configuration management | Design and final review complete. Security implementation and runtime integration validation pending. See [security and configuration](docs/security-and-configuration.md). |
 | 3.13 | Java application foundation | Foundation implementation, local validation and final review complete. Full authentication, authenticated Kafka and PostgreSQL integration, and permanent-laptop validation remain pending. See the [Java foundation validation summary](docs/java-foundation.md). |
-| 3.14 | Python application foundation | Pending |
-| 3.15 | Resource-efficient runtime profiles | Pending |
+| 3.14 | Python application foundation | Implementation, isolated validation and foundation final review complete on the temporary laptop. Authenticated integration, business workflows and permanent-laptop validation remain pending. See the [Python foundation validation summary](docs/python-foundation.md). |
+| 3.15 | Resource-efficient runtime profiles | Design, static validation and final review complete. Runtime orchestration implementation and combined-workload acceptance on the permanent laptop remain pending. See [runtime profiles](docs/runtime-profiles.md). |
 | 3.16 | Foundation integration testing | Pending |
 | 3.17 | Documentation and GitHub synchronization | Pending |
 
