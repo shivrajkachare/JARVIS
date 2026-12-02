@@ -1,0 +1,153 @@
+# Isolated Identity PostgreSQL acceptance
+
+The temporary laptop is **blocked for a live run under the current workspace permissions**. On 2 December 2026 the proposed ignored location's parent granted inherited modify access to Authenticated Users and read access to Builtin Users. An ordinary new child there would expose fixture credentials, TLS keys or database state to other local principals. No alternate approved private directory was verified. The PowerShell script parsed successfully, but the current PowerShell execution policy blocked launching the file. The procedure requires an approved private location and a permitted script execution context before any provisioning.
+
+| Local time | Available RAM | Pages input/s | Commit |
+| --- | ---: | ---: | ---: |
+| 12:16:01 | 1,914.55 MiB | 0 | 65% |
+| 12:16:07 | 1,851.03 MiB | 0 | 65% |
+
+D: had 82.61 GiB free and C: had 71.11 GiB free. Read-only inventory found PostgreSQL 18.7 `postgres`, `initdb`, `pg_ctl`, `psql`, `pg_isready`, `pg_dump`, `pg_restore` and `pg_controldata`. Git for Windows supplied OpenSSL 3.5.9. No TCP entries were observed on 15432 or 15433 during inventory and the IPv4 exclusion list was empty. CIM confirmed executable path and owner SID for the querying PowerShell process. PostgreSQL listener ownership and child-process behavior still require evidence from a later approved run. PostgreSQL supports initializing and running a standalone cluster as its ordinary OS owner. Windows service registration is a separate operation. The existing instance on 5432 was outside this check. [initdb](https://www.postgresql.org/docs/18/app-initdb.html) · [pg_ctl](https://www.postgresql.org/docs/18/app-pg-ctl.html)
+
+The later offline harness build was stopped before Maven by paging. A first preflight aborted on its first sample. The full retry returned exit 9. The new Java test remains uncompiled. The intended offline validation is ordinary `test` with the cached wrapper, then explicit `-Dtest=IdentityPostgresIT -Djarvis.identity.acceptance=false test`. The second command must fail in setup with the opt-in message before any socket access. PowerShell parsing and source checks are separate from compiling or executing the harness.
+
+| Local time | Available RAM | Pages input/s | Commit |
+| --- | ---: | ---: | ---: |
+| 12:19:58 | 1,046.87 MiB | 71 | 67% |
+| 12:22:06 | 919.80 MiB | 674 | 69% |
+| 12:22:11 | 1,003.72 MiB | 10,986 | 68% |
+
+## Proposed operations for separate approval
+
+### Resume validation
+
+The subsequent run under the approved isolated development policy compiled the existing harness without source changes. Explicit selection with `-Dtest=IdentityPostgresIT -Djarvis.identity.acceptance=false` returned Maven exit 1 with the expected opt-in assertion in setup, before any connection attempt. The ordinary isolated Identity build and all six foundation contract checks passed. This verifies the offline preparation checkpoint. Live prerequisites, process ownership, migrations, and PostgreSQL acceptance cases remain open. See the [development resource decision and commands](identity-credential-foundation.md#validation).
+
+During the earlier 2 December 2026 attempt, the strict resource gate exited 9 and Maven did not run. The lightweight offline contract checks passed all six tests with `py -3.12 -B scripts/tests/test_foundation_contracts.py` (exit 0). Windows PowerShell parsed the isolation guard with zero errors.
+
+| Local time | Available RAM | Pages input/s | Commit |
+| --- | ---: | ---: | ---: |
+| 12:58:33 | 1,304.65 MiB | 3,033 | 70% |
+| 12:58:38 | 1,192.43 MiB | 1,609 | 70% |
+
+The fixed ignored test root was absent. Read-only ACL checks under the current user found seven allow entries outside the guard's approved principals on the workspace `target` parent, one on Local AppData and three on Temp. Neither external location is the approved workspace test path. These checks did not identify an eligible root.
+
+The effective Windows PowerShell policy was `Restricted`, with every configured scope `Undefined` and no Internet-zone marker on the guard. Subject to host approval, `powershell.exe -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File D:\JARVIS\scripts\Test-IdentityPostgresIsolation.ps1` is a candidate per-process invocation. Its policy ends with the child process and does not override Group Policy. This invocation was assessed without executing it or changing a policy. [Microsoft execution policy documentation](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_execution_policies?view=powershell-5.1)
+
+### Preconditions
+
+Run from `D:\JARVIS` in a non-administrator PowerShell session. Approve the private root and execution context, test-secret custody, initialization and startup, migration and SQL fixture writes, bounded fault injection, backup and restore, and exact-root cleanup before the corresponding steps. The ignored path is `backend/identity-security/target/identity-postgres-acceptance`. The root must already exist, be empty, belong to the current account and grant access only to that account, SYSTEM and Administrators. Verify that untrusted principals cannot replace the root or alter its contents via parent permissions. The script checks ACLs, rejects reparse points and checks the proposed ports. Do not run Maven clean while the root exists.
+
+Before startup and before the Java run with PostgreSQL idle, take two Windows CIM samples five seconds apart. Both must show available physical RAM at least 640 MiB, PagesInputPersec at most 50, and PercentCommittedBytesInUse below 85. Keep one PostgreSQL process and one test slice at a time, use 192 MiB maximum heaps for Maven and Surefire, and verify disk capacity for data, one dump and a second logical database before provisioning. Record startup, idle and peak CPU and memory. Stop safely if the gate fails or filesystem, process or socket identity is uncertain. [Runtime profiles](runtime-profiles.md)
+
+### 1. Private TLS material and cluster
+
+After approval, run `scripts\Test-IdentityPostgresIsolation.ps1` and verify port exclusions again. Use the existing OpenSSL under Git's `usr\bin`. Allocate a fresh UUID marker in `run-id.txt`, written as ASCII with no other values. Store a distinct synthetic bootstrap password in an approved private password file `bootstrap.pw` as one ASCII line. Provision other distinct credentials via a protected prompt or secret injector. Avoid console echo, command-line passwords, persisted shell history, build diagnostics and shared secret files.
+
+```powershell
+$root = Join-Path (Get-Location) 'backend/identity-security/target/identity-postgres-acceptance'
+$data = Join-Path $root 'data'
+$pg = 'C:/Program Files/PostgreSQL/18/bin'
+$openssl = Join-Path (Split-Path (Split-Path (Get-Command git.exe).Source)) 'usr/bin/openssl.exe'
+$runId = [guid]::NewGuid().ToString()
+Set-Content -LiteralPath (Join-Path $root 'run-id.txt') -Value $runId -Encoding ascii
+& $openssl req -x509 -newkey rsa:3072 -noenc -days 2 -sha256 -subj '/CN=JARVIS disposable acceptance CA' -addext 'basicConstraints=critical,CA:TRUE' -addext 'keyUsage=critical,keyCertSign,cRLSign' -keyout "$root/ca.key" -out "$root/ca.crt"
+& $openssl req -new -newkey rsa:3072 -noenc -subj '/CN=jarvis-identity-acceptance' -keyout "$root/server.key" -out "$root/server.csr"
+@('basicConstraints=critical,CA:FALSE','keyUsage=critical,digitalSignature,keyEncipherment','extendedKeyUsage=serverAuth','subjectAltName=IP:127.0.0.1') | Set-Content -LiteralPath "$root/server.ext" -Encoding ascii
+& $openssl x509 -req -in "$root/server.csr" -CA "$root/ca.crt" -CAkey "$root/ca.key" -CAcreateserial -days 2 -sha256 -extfile "$root/server.ext" -out "$root/server.crt"
+& "$pg/initdb.exe" -D $data --username=identity_accept_boot --auth=scram-sha-256 "--pwfile=$root/bootstrap.pw" --locale=C --encoding=UTF8
+```
+
+Stop at the first nonzero exit. For `$data/postgresql.conf` append the following reviewed values, substituting forward-slash absolute paths under the private root and the generated UUID. Keep PostgreSQL crash-safety defaults enabled. Replace only `$data/pg_hba.conf` before startup with the HBA below. Review ownership and paths before `pg_ctl`. No service registration or host configuration change is part of this procedure. [PostgreSQL TLS](https://www.postgresql.org/docs/18/ssl-tcp.html) · [PostgreSQL HBA](https://www.postgresql.org/docs/18/auth-pg-hba-conf.html)
+
+```ini
+listen_addresses = '127.0.0.1'
+port = 15432
+ssl = on
+ssl_cert_file = '<private root>/server.crt'
+ssl_key_file = '<private root>/server.key'
+ssl_min_protocol_version = 'TLSv1.2'
+password_encryption = 'scram-sha-256'
+search_path = 'pg_catalog'
+shared_buffers = '32MB'
+max_connections = 12
+work_mem = '1MB'
+maintenance_work_mem = '16MB'
+max_parallel_workers = 0
+statement_timeout = '15s'
+lock_timeout = '4s'
+idle_in_transaction_session_timeout = '30s'
+jit = off
+jarvis.acceptance_id = '<run-id>'
+```
+
+```text
+hostssl all identity_accept_boot 127.0.0.1/32 scram-sha-256
+hostssl jarvis_identity_acceptance identity_accept_migrate,identity_accept_app,identity_accept_observer,identity_accept_backup,identity_accept_foreign 127.0.0.1/32 scram-sha-256
+hostssl jarvis_wrong_acceptance identity_accept_foreign,identity_accept_app 127.0.0.1/32 scram-sha-256
+host all all 0.0.0.0/0 reject
+host all all ::/0 reject
+```
+
+Start with `& "$pg/pg_ctl.exe" -D $data -l "$root/server.log" -w -t 30 start`. Run `scripts\Test-IdentityPostgresIsolation.ps1 -VerifyRunning` before client operations. It compares PID, exact executable, data-directory argument, start time, owner SID and the sole proposed listener. If startup or verification fails, preserve sanitized evidence and verify ownership before considering shutdown. A port responding is insufficient.
+
+### 2. Roles, migration and fixture install
+
+Use `psql.exe -X -v ON_ERROR_STOP=1 --dbname=$connection`, with a connection string composed explicitly of `host=127.0.0.1 hostaddr=127.0.0.1 port=15432 dbname=<approved database> user=<approved role> sslmode=verify-full sslrootcert='<private root>/ca.crt' channel_binding=require require_auth=scram-sha-256 connect_timeout=3 gssencmode=disable`. Verify the exact endpoint, current database and role, marker, and TLS via `pg_stat_ssl` before writes. Use a protected password prompt or private passfile and `-w` for batch operations. Never reuse an existing PostgreSQL password or inherited service alias. Reject externally supplied endpoint overrides. [libpq TLS](https://www.postgresql.org/docs/18/libpq-ssl.html)
+
+As `identity_accept_boot` in disposable `postgres`, verify the target, then execute the following. Use `\password <role>` to set each login's distinct synthetic password with a protected prompt. The object owner has no login.
+
+```sql
+CREATE ROLE identity_accept_owner NOLOGIN;
+CREATE ROLE identity_accept_migrate LOGIN NOINHERIT;
+CREATE ROLE identity_accept_app LOGIN;
+CREATE ROLE identity_accept_observer LOGIN;
+CREATE ROLE identity_accept_backup LOGIN;
+CREATE ROLE identity_accept_foreign LOGIN;
+GRANT identity_accept_owner TO identity_accept_migrate WITH INHERIT FALSE, SET TRUE;
+CREATE DATABASE jarvis_identity_acceptance OWNER identity_accept_boot;
+CREATE DATABASE jarvis_wrong_acceptance OWNER identity_accept_boot;
+REVOKE CONNECT, TEMPORARY ON DATABASE postgres, template1, jarvis_identity_acceptance, jarvis_wrong_acceptance FROM PUBLIC;
+GRANT CONNECT ON DATABASE jarvis_identity_acceptance
+    TO identity_accept_migrate, identity_accept_app, identity_accept_observer, identity_accept_backup;
+GRANT CONNECT ON DATABASE jarvis_wrong_acceptance TO identity_accept_foreign;
+```
+
+Reconnect as bootstrap to the exact Identity database. Run `REVOKE ALL ON SCHEMA public FROM PUBLIC;` and `CREATE SCHEMA identity AUTHORIZATION identity_accept_owner;`. In the foreign database revoke public schema access and create only an inert control table if needed. Verify that migration login can assume only the intended owner and that runtime cannot assume it.
+
+After migration approval set process-scoped `FLYWAY_URL` to the fixed JDBC URL for `127.0.0.1:15432/jarvis_identity_acceptance` with `sslmode=verify-full`, URL-encoded `sslrootcert`, `gssEncMode=disable`, `requireAuth=scram-sha-256`, `channelBinding=require`, `connectTimeout=3`, and `socketTimeout=30`. Inject `FLYWAY_USER=identity_accept_migrate` and its password privately for that invocation only. Review effective inputs, especially config files and overrides. Run the backend wrapper with `-o -B -ntp`, the [ignored cache arguments](identity-persistence.md#validation), `-f backend/identity-security/pom.xml -Pidentity-migration-tooling`, and the following arguments as separate operations, with a 60-second outer deadline per invocation.
+
+- `'-Dflyway.initSql=SET ROLE identity_accept_owner' '-Dflyway.locations=filesystem:D:/JARVIS/backend/identity-security/src/main/resources/db/migration' flyway:migrate`
+- Use the same arguments with `flyway:validate`, then `flyway:info`. Require one successful V1 and inspect that history and all tables belong to the non-login owner. Clear Flyway inputs from the test process after use.
+
+As the verified bootstrap login in the Identity database, run `psql -X -v ON_ERROR_STOP=1 -v "run_id=$runId" --dbname=$connection -f scripts/tests/identity-postgres-fixtures.sql`. The script checks database, bootstrap login, exact loopback port, marker and TLS before any writes. It grants scoped access, creates synthetic test actors, and installs a fixture-only trigger that rejects a reserved request UUID. The test can disable one seeded actor. Use a fresh disposable run for a full rerun. [Identity schema and role model](identity-persistence.md)
+
+### 3. Test sequence and expected outcomes
+
+Limit client authentication tests to a three-second connect deadline per attempt and verify the expected reason. Use `psql` with the explicit connection parameters above. In the JDBC step privately inject `JARVIS_IDENTITY_TEST_APP_PASSWORD` and `JARVIS_IDENTITY_TEST_OBSERVER_PASSWORD`, then run after the resource gate and `-VerifyRunning` guard. The test is excluded by ordinary Surefire naming conventions.
+
+```powershell
+$env:MAVEN_OPTS = '-Xms64m -Xmx192m'
+$repo = '-Dmaven.repo.local=D:/JARVIS/backend/identity-security/target/maven-repository'
+$tail = "-Dmaven.repo.local.tail=$HOME/.m2/repository"
+.\backend\mvnw.cmd -o -B -ntp $repo $tail -f backend/identity-security/pom.xml '-DargLine=-Xms64m -Xmx192m' '-Dtest=IdentityPostgresIT' '-Djarvis.identity.acceptance=true' test
+```
+
+The harness accepts no configurable endpoint. Every acquired connection verifies TLS, database, role, IP, port and the private random run marker. It uses three-second connect and eight-second socket timeouts, 45 seconds per test, and two workers for the race tests. Clear the credential environment from the test shell afterward.
+
+| Cases | Entry point and expected result | Cleanup or stop condition |
+| --- | --- | --- |
+| PG-01 valid and invalid authentication | `psql` with correct role and password. Check TLS and role. Retry with a wrong synthetic password and expect `28P01`. With correct CA, set host to `localhost` and keep `hostaddr=127.0.0.1` to require wrong SAN rejection. Verify non-TLS rejection with the server's HBA and a synthetic client that supplies no password. Correctly authenticate the foreign login to its own database, then use the correct app and foreign credentials against each other's databases and require CONNECT denial. | Close every session. Stop if an invalid client connects, or if the reason cannot be distinguished from an unrelated connectivity error. |
+| PG-02 migration and schema | Run Flyway migrate, validate and info as above. As runtime, run `CREATE TABLE identity.denied_probe(id int)`, `SET ROLE identity_accept_owner`, and `SELECT * FROM identity.flyway_schema_history` in separate sessions and require `42501`. As owner, use isolated transactions with rollback to try duplicate role and permission codes (`23505`), missing role or permission links (`23503`), and malformed codes (`23514`). The JDBC suite additionally tests invalid account ID and inactive assignment. | Never commit a negative probe. Abort if a forbidden operation succeeds. A later upgrade fixture is needed when a successor to V1 exists. |
+| Identity JDBC, SAFE-04 and authorization portions of REST-04 / SAFE-02 | Run `IdentityPostgresIT`. Expect one winner for duplicate provisioning and role grants, one audit per accepted change, successful disable clearing roles, rejection of a stale disabled actor, and zero state change or audit success on synthetic SQLSTATE `P0001` for every mutation type. The target disable race allows either valid serialization order. An additional controlled actor-disable race should record the observed winner and require no grant evaluated after disable commits. | Use a fresh cluster for a full rerun. Retain only scoped counts, results and SQLSTATEs. Runtime must never read audit directly. |
+| Interruption and rollback | In a tagged, runtime-only `psql` session, `BEGIN`, insert one new synthetic pending account and record `pg_backend_pid()`. Within 20 seconds confirm the exact database, user and application tag in bootstrap `pg_stat_activity`, then close the client without COMMIT, or separately authorize terminating only that verified backend using `pg_terminate_backend`. Confirm from a fresh session that both the mutation and any audit row are absent. For outage, stop the verified disposable cluster using the procedure below, confirm an explicit Identity JDBC probe fails within its connection deadline, restart and check the preceding committed record and its audit. | Re-run identity verification after restart. Unexpected uncommitted effects fail the test. Never target a backend by PID alone. |
+| Ambiguous commit reconciliation | In a disposable one-off JDBC test wrapper, delegate `Connection.commit()` and inject a synthetic `SQLException` with SQLSTATE `08007` after it returns. Use a unique request UUID known before the write. On failure open a new verified observer/runtime connection and require one matching success audit and the expected state, with no retry. For the pre-commit variant close before commit and confirm neither row exists. This planned client simulation is distinct from a real network acknowledgment loss. | Stop on contradictory evidence. Log request and action IDs only and retain the fixture until reconciled. Production replay coordination remains pending. |
+| PG-04 Identity backup and restore | Replace only the database and role in the verified libpq parameters for `pg_dump.exe --format=custom --file=<private root>/identity.dump --dbname=<source backup connection>`. As verified bootstrap in disposable `postgres`, run `CREATE DATABASE jarvis_identity_restore_acceptance TEMPLATE template0 OWNER identity_accept_boot;` then `REVOKE CONNECT, TEMPORARY ON DATABASE jarvis_identity_restore_acceptance FROM PUBLIC;`. Use `pg_restore.exe --exit-on-error --single-transaction --dbname=<restore bootstrap connection> <private root>/identity.dump`, preserving ACL and ownership. Compare source and target Flyway history/checksum, state and audit counts, owners, and effective grants. Use a 60-second outer deadline for each utility with the synthetic fixture. | Preserve the restricted archive only as authorized. Independent-cluster role recovery, later replay and production restore are separate acceptance work. |
+
+### 4. Recovery and cleanup
+
+Stop admitting clients, close sessions, and run `scripts\Test-IdentityPostgresIsolation.ps1 -VerifyRunning`. Only after an exact match, run `& "$pg/pg_ctl.exe" -D $data -m fast -w -t 30 stop`. Recheck that the recorded PID exited and both proposed listener ports are free. Fast shutdown rolls back active transactions. Preserve the private root if shutdown or identity is uncertain. A recovery start reuses the same verified data directory, certificate and run marker, then repeats ownership checks. Do not auto-delete any path. A separate cleanup approval must name the canonical root, confirm no process, reparse point or other files are in scope, and cover test keys, credentials, dump and cluster data. Close the disposable test shell to clear inherited credential values.
+
+The Identity portions of PG-01, PG-02 and PG-04 and the required-audit part of SAFE-04 are eligible in principle after these prerequisites pass. The locked account-policy checks provide partial authorization evidence. Full REST-04/05, SAFE-01/02/04, application readiness and replay, PostgreSQL acceptance for the other services, Phase 3.5 service lifecycle, and Phases 3.16–3.17 remain open. A standalone process on this host does not satisfy the Windows service lifecycle procedure. [Acceptance matrix](foundation-integration-tests.md)
+
+If a private location or permitted execution context is unavailable, use an independently approved host for the live tests. Independently authorized Phase 4.3 offline work could cover the password-verifier interface, synthetic Argon2id verification and rehash policy, generic authentication failure responses, throttling and contention tests with a fake clock and persistence port, and controlled bootstrap/recovery policy tests. Real credential creation and provisioning, transaction/audit acceptance and permanent-laptop resource tuning still require their own gates.

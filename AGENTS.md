@@ -67,6 +67,10 @@ Design for the permanent laptop. Prefer cloud AI and lightweight development pro
 
 ## 5. Development rules
 
+- Prioritize functional implementation, correctness, security and fault tolerance. Defer detailed performance tuning until representative workflows exist. Group related work where safe and keep independent source development moving when another integration environment is unavailable.
+- Use sequential, bounded builds and tests with conservative JVM settings. Prefer at least 640 MiB available RAM. From 512 to 639 MiB, run only conditional lightweight operations when monitoring and safe recovery are possible. Below 512 MiB, limit work to source and lightweight static validation. Keep commit usage below 85% for isolated execution.
+- Treat 50 pages input/s as an assessment trigger for isolated development. Compare repeated samples and available headroom, and avoid expensive runs during sustained severe paging. Recheck after conditions change. If cancellation is necessary, stop only owned test processes gracefully. These experimental thresholds are not capacity guarantees. Preserve strict live infrastructure, fault injection, combined workload, final and permanent-laptop acceptance gates. See [runtime profiles](docs/runtime-profiles.md).
+
 - Understand and analyze the requirements before implementation. Inspect existing code and documentation before making changes.
 - Preserve finalized architecture decisions. Surface potential changes for user review and never change a finalized decision silently.
 - Verify command syntax, prerequisites, and technology and dependency compatibility before execution. Identify technical limitations before implementation.
@@ -128,7 +132,11 @@ The [approved incremental implementation and acceptance roadmap](docs/implementa
 
 Phase 4.1 is finalized within the Identity domain and startup configuration scope. Final review reused the offline Java 21 build, 17 passing Identity tests and six passing foundation contract checks from the isolated run. Test process and listener cleanup were verified. See the [Identity domain foundation](docs/identity-domain-foundation.md).
 
-Phase 4.2 offline implementation and final review are complete for Identity JDBC persistence, required success audit and the versioned PostgreSQL migration. Final review reused the 25 passing Identity tests and six offline foundation checks. Production authority wiring, failed-attempt audit handling and live PostgreSQL acceptance remain open. Phase 4.3 has not started. See [Identity persistence](docs/identity-persistence.md).
+Phase 4.2 offline implementation and final review are complete for Identity JDBC persistence, required success audit and the versioned PostgreSQL migration. Production authority wiring, failed-attempt audit handling and live PostgreSQL acceptance remain open. See [Identity persistence](docs/identity-persistence.md).
+
+The Identity-only PostgreSQL acceptance harness compiled and rejected explicit selection with opt-in disabled before database access. Broad inherited workspace access and the current PowerShell script policy still block live provisioning. A reviewed private location, permitted execution context and the strict live resource gate are required. See [isolated Identity PostgreSQL acceptance](docs/identity-postgres-acceptance.md).
+
+Phase 4.3 offline credential and operator policy passed final review. The executable inputs were unchanged and the review reused 33 passing Identity tests and six foundation contract checks. Production credential storage, audited bootstrap and recovery, authentication endpoints, and live acceptance remain open. Phase 4.4 has not started. See [Identity credential foundation](docs/identity-credential-foundation.md).
 
 Track these confirmed open activities regardless of milestone numbering:
 
