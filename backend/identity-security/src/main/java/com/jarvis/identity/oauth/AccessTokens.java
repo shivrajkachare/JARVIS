@@ -3,6 +3,7 @@ package com.jarvis.identity.oauth;
 import java.net.URI;
 import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
@@ -79,20 +80,33 @@ final class AccessTokens {
         }
     }
 
-    Jwt issue(JwtEncoder encoder, String keyId, UUID subject, String client, Set<String> scopes) {
+    Jwt issue(JwtEncoder encoder, String keyId, UUID subject, String client, Set<String> scopes, UUID session,
+              Instant sessionExpiry) {
         requireSigningKey(keyId);
         if (subject.version() != 4 || subject.variant() != 2
-                || !OAuthClients.isIdentifier(client) || !OAuthClients.validScopes(scopes)) {
+                || !OAuthClients.isIdentifier(client) || !OAuthClients.validScopes(scopes)
+                || session == null || !isUuid(session.toString())) {
             throw new IllegalArgumentException("Invalid token issuance context");
         }
-        var now = clock.instant().truncatedTo(java.time.temporal.ChronoUnit.SECONDS);
+        var current = clock.instant();
+        var now = current.truncatedTo(java.time.temporal.ChronoUnit.SECONDS);
+        var expiry = Sessions.min(now.plus(LIFETIME), sessionExpiry.truncatedTo(java.time.temporal.ChronoUnit.SECONDS));
+        if (!current.isBefore(expiry)) {
+            throw new org.springframework.security.oauth2.jwt.JwtEncodingException("Session validity exhausted");
+        }
         var claims = JwtClaimsSet.builder().issuer(issuer).audience(List.of(audience))
-                .subject(subject.toString()).issuedAt(now).notBefore(now).expiresAt(now.plus(LIFETIME))
-                .id(UUID.randomUUID().toString()).claim("client_id", client)
+                .subject(subject.toString()).issuedAt(now).notBefore(now).expiresAt(expiry)
+                .id(UUID.randomUUID().toString()).claim("client_id", client).claim("sid", session.toString())
                 .claim("scope", String.join(" ", scopes.stream().sorted().toList())).build();
         var header = JwsHeader.with(SignatureAlgorithm.RS256).type(TYPE).keyId(keyId).build();
         var signed = encoder.encode(JwtEncoderParameters.from(header, claims));
-        return verify(signed.getTokenValue(), client, scopes, scopes);
+        var verified = verify(signed.getTokenValue(), client, scopes, scopes);
+        if (!claims.getSubject().equals(verified.getSubject()) || !claims.getId().equals(verified.getId())
+                || !session.toString().equals(verified.getClaimAsString("sid")) || !expiry.equals(verified.getExpiresAt())
+                || !keyId.equals(verified.getHeaders().get("kid"))) {
+            throw new org.springframework.security.oauth2.jwt.JwtEncodingException("Unexpected signed token");
+        }
+        return verified;
     }
 
     Jwt verify(String compact, String client, Set<String> allowedScopes, Set<String> requiredScopes) {
@@ -120,6 +134,7 @@ final class AccessTokens {
                 || !keyIds.contains(kid)
                 || !issuer.equals(jwt.getClaims().get("iss")) || !List.of(audience).equals(jwt.getAudience())
                 || !isUuid(jwt.getClaims().get("sub")) || !isUuid(jwt.getClaims().get("jti"))
+                || !isUuid(jwt.getClaims().get("sid"))
                 || !client.equals(jwt.getClaims().get("client_id")) || !(scope instanceof String value)
                 || iat == null || exp == null || nbf == null || !exp.isAfter(iat)
                 || nbf.isBefore(iat) || !exp.isAfter(nbf) || !exp.isAfter(now.minus(SKEW))
@@ -133,7 +148,7 @@ final class AccessTokens {
                 && allowed.containsAll(scopes) && scopes.containsAll(required);
     }
 
-    private static boolean isUuid(Object value) {
+    static boolean isUuid(Object value) {
         return value instanceof String string
                 && string.matches("[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}");
     }

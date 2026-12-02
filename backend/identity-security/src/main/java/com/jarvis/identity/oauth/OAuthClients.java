@@ -24,7 +24,8 @@ final class OAuthClients {
         for (var client : clients) {
             if (!isIdentifier(client.getId()) || !ids.add(client.getId())
                     || !isIdentifier(client.getClientId()) || !clientIds.add(client.getClientId())
-                    || !Set.of(AuthorizationGrantType.AUTHORIZATION_CODE).equals(client.getAuthorizationGrantTypes())
+                    || !Set.of(AuthorizationGrantType.AUTHORIZATION_CODE, AuthorizationGrantType.REFRESH_TOKEN)
+                            .equals(client.getAuthorizationGrantTypes())
                     || !Set.of(ClientAuthenticationMethod.CLIENT_SECRET_BASIC).equals(client.getClientAuthenticationMethods())
                     || client.getClientSecret() == null
                     || !client.getClientSecret().matches("\\{bcrypt}\\$2[aby]\\$10\\$[./A-Za-z0-9]{53}")
@@ -35,6 +36,7 @@ final class OAuthClients {
                     || client.getClientSettings().isRequireAuthorizationConsent()
                     || !CODE_LIFETIME.equals(client.getTokenSettings().getAuthorizationCodeTimeToLive())
                     || !AccessTokens.LIFETIME.equals(client.getTokenSettings().getAccessTokenTimeToLive())
+                    || client.getTokenSettings().isReuseRefreshTokens()
                     || !OAuth2TokenFormat.SELF_CONTAINED.equals(client.getTokenSettings().getAccessTokenFormat())) {
                 throw new IllegalArgumentException("Invalid OAuth client registration");
             }

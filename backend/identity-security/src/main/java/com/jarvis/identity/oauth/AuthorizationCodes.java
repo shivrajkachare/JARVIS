@@ -1,6 +1,7 @@
 package com.jarvis.identity.oauth;
 
 import java.time.Clock;
+import java.time.Instant;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -15,6 +16,7 @@ import org.springframework.security.oauth2.core.AuthorizationGrantType;
 import org.springframework.security.oauth2.core.ClientAuthenticationMethod;
 import org.springframework.security.oauth2.core.OAuth2AuthenticationException;
 import org.springframework.security.oauth2.core.OAuth2ErrorCodes;
+import org.springframework.security.oauth2.core.endpoint.OAuth2AuthorizationRequest;
 import org.springframework.security.oauth2.jwt.JwtEncoder;
 import org.springframework.security.oauth2.server.authorization.InMemoryOAuth2AuthorizationConsentService;
 import org.springframework.security.oauth2.server.authorization.OAuth2Authorization;
@@ -35,7 +37,8 @@ import org.springframework.security.oauth2.server.authorization.settings.Authori
 /** In-process protocol boundary. The caller supplies trusted account authentication and handles browser CSRF. */
 final class AuthorizationCodes {
     static final OAuth2TokenType CODE = new OAuth2TokenType("code");
-    private static final String REVISION = "jarvis.credential_revision";
+    static final String REVISION = "jarvis.credential_revision";
+    static final String AUTHENTICATED = "jarvis.authenticated_at";
     private static final AuthenticationTrustResolverImpl TRUST = new AuthenticationTrustResolverImpl();
 
     interface Transactions {
@@ -55,9 +58,15 @@ final class AuthorizationCodes {
         boolean permits(UUID subject, long revision, String clientId, Set<String> scopes);
 
         void appendRequiredAudit(Event event, UUID subject, String client, UUID authorizationId);
+
+        Sessions.Grant startSession(OAuth2Authorization authorization);
     }
 
     enum Event { CODE_ISSUED, CODE_REDEEMED }
+
+    record Exchange(OAuth2AccessTokenAuthenticationToken tokens, String refreshToken) {
+        @Override public String toString() { return "Authorization exchange [redacted]"; }
+    }
 
     private final OAuthClients clients;
     private final Transactions transactions;
@@ -79,10 +88,11 @@ final class AuthorizationCodes {
         settings = AuthorizationServerSettings.builder().issuer(tokens.issuer()).build();
     }
 
-    OAuth2AuthorizationCodeRequestAuthenticationToken issue(Authentication principal, long revision,
+    OAuth2AuthorizationCodeRequestAuthenticationToken issue(Authentication principal, long revision, Instant authenticated,
             String authorizationUri, String clientId, String redirect, String state, Set<String> scopes,
             String challenge, String method, String audience) {
         if (!TRUST.isAuthenticated(principal) || TRUST.isRememberMe(principal)
+                || authenticated == null || authenticated.isAfter(clock.instant())
                 || revision < 0 || !OAuthClients.isIdentifier(clientId) || !tokens.audience().equals(audience)
                 || !(settings.getIssuer().replaceFirst("/$", "") + settings.getAuthorizationEndpoint())
                         .equals(authorizationUri) || state == null
@@ -121,13 +131,14 @@ final class AuthorizationCodes {
             var result = (OAuth2AuthorizationCodeRequestAuthenticationToken)
                     withServerContext(() -> provider.authenticate(request));
             var issued = service.findByToken(result.getAuthorizationCode().getTokenValue(), CODE);
-            service.save(OAuth2Authorization.from(issued).attribute(REVISION, revision).build());
+            service.save(OAuth2Authorization.from(issued).attribute(REVISION, revision)
+                    .attribute(AUTHENTICATED, authenticated).build());
             work.appendRequiredAudit(Event.CODE_ISSUED, subject, clientId, UUID.fromString(issued.getId()));
             return result;
         });
     }
 
-    OAuth2AccessTokenAuthenticationToken redeem(String clientId, String clientSecret, String code,
+    Exchange redeem(String clientId, String clientSecret, String code,
                                                 String redirect, String verifier) {
         if (!OAuthClients.isIdentifier(clientId) || clientSecret == null
                 || !clientSecret.matches("[A-Za-z0-9_-]{32,72}") || code == null
@@ -144,10 +155,12 @@ final class AuthorizationCodes {
                 throw invalid(OAuth2ErrorCodes.INVALID_GRANT);
             }
             var storedCode = saved.getToken(OAuth2AuthorizationCode.class);
+            OAuth2AuthorizationRequest request = saved.getAttribute(OAuth2AuthorizationRequest.class.getName());
             Long revision = saved.getAttribute(REVISION);
             UUID subject = UUID.fromString(saved.getPrincipalName());
             var scopes = saved.getAuthorizedScopes();
-            if (storedCode == null || storedCode.isInvalidated()
+            if (request == null || !redirect.equals(request.getRedirectUri())
+                    || storedCode == null || storedCode.isInvalidated()
                     || !clock.instant().isBefore(storedCode.getToken().getExpiresAt())
                     || revision == null || !OAuthClients.validScopes(scopes) || !client.getScopes().containsAll(scopes)
                     || !work.permits(subject, revision, clientId, scopes)) {
@@ -159,12 +172,16 @@ final class AuthorizationCodes {
                             "code", code, "code_verifier", verifier));
             provider.authenticate(proof);
             var verified = new OAuth2ClientAuthenticationToken(client, ClientAuthenticationMethod.CLIENT_SECRET_BASIC, null);
+            var grant = work.startSession(saved);
             var exchange = new OAuth2AuthorizationCodeAuthenticationProvider(service,
-                    context -> tokens.issue(encoder, signingKeyId, subject, clientId, scopes));
+                    context -> OAuth2TokenType.ACCESS_TOKEN.equals(context.getTokenType())
+                            ? tokens.issue(encoder, signingKeyId, subject, clientId, scopes, grant.session().id(),
+                                    grant.session().idleExpiry())
+                            : null);
             var result = (OAuth2AccessTokenAuthenticationToken) withServerContext(() -> exchange.authenticate(
                     new OAuth2AuthorizationCodeAuthenticationToken(code, verified, redirect, Map.of())));
             work.appendRequiredAudit(Event.CODE_REDEEMED, subject, clientId, UUID.fromString(saved.getId()));
-            return result;
+            return new Exchange(result, grant.refreshToken());
         });
     }
 

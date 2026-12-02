@@ -53,6 +53,9 @@ class OAuthFoundationTest {
     private static final Set<String> SCOPES = Set.of(SCOPE);
     private static final String VERIFIER = "v".repeat(43);
     private static final UUID SUBJECT = UUID.randomUUID();
+    private static final UUID SESSION = UUID.randomUUID();
+    private static final Sessions.Policy SESSION_POLICY =
+            new Sessions.Policy(Duration.ofDays(7), Duration.ofDays(1), Duration.ofHours(12));
     private static RSAKey signingKey;
     private static RSAKey otherKey;
     private static String challenge;
@@ -106,8 +109,9 @@ class OAuthFoundationTest {
         assertEquals(OAuthClients.CODE_LIFETIME, Duration.between(issued.getAuthorizationCode().getIssuedAt(),
                 issued.getAuthorizationCode().getExpiresAt()));
         var exchange = redeem(flow, code);
-        assertNull(exchange.getRefreshToken());
-        var verified = trust().verify(exchange.getAccessToken().getTokenValue(), CLIENT, SCOPES, SCOPES);
+        assertNull(exchange.tokens().getRefreshToken());
+        assertFalse(exchange.toString().contains(exchange.refreshToken()));
+        var verified = trust().verify(exchange.tokens().getAccessToken().getTokenValue(), CLIENT, SCOPES, SCOPES);
         assertEquals(SUBJECT.toString(), verified.getSubject());
         assertEquals(List.of(AuthorizationCodes.Event.CODE_ISSUED, AuthorizationCodes.Event.CODE_REDEEMED), store.audit);
         assertThrows(OAuth2AuthenticationException.class, () -> redeem(flow, code));
@@ -122,7 +126,7 @@ class OAuthFoundationTest {
         assertThrows(OAuth2AuthenticationException.class, () -> issue(flow, REDIRECT, Set.of("admin"), challenge, "S256", AUDIENCE));
         assertThrows(OAuth2AuthenticationException.class, () -> issue(flow, REDIRECT, SCOPES, challenge, "S256", "other"));
         assertThrows(OAuth2AuthenticationException.class, () -> flow.issue(
-                UsernamePasswordAuthenticationToken.unauthenticated(SUBJECT.toString(), null), 3,
+                UsernamePasswordAuthenticationToken.unauthenticated(SUBJECT.toString(), null), 3, clock.instant(),
                 ISSUER + "/oauth2/authorize", CLIENT, REDIRECT, "s".repeat(43), SCOPES, challenge, "S256", AUDIENCE));
         assertTrue(store.audit.isEmpty());
     }
@@ -176,6 +180,427 @@ class OAuthFoundationTest {
     }
 
     @Test
+    void jdbcStoresOnlyDigestAndConsumesOnceWithRequiredAudit() {
+        var clientPolicy = new OAuthClients(List.of(registration(CLIENT, REDIRECT, AuthorizationGrantType.AUTHORIZATION_CODE)));
+        var sql = new CodeSql();
+        var trust = trust();
+        var flow = new AuthorizationCodes(clientPolicy,
+                new JdbcAuthorizationCodes(new OAuthDatabase(sql, sql), clientPolicy, trust, clock, SESSION_POLICY),
+                trust, new NimbusJwtEncoder(new ImmutableJWKSet<>(new JWKSet(signingKey))), KEY, clock);
+        String code = code(flow);
+        assertTrue(java.util.Arrays.equals(TokenDigests.lookup(code), (byte[]) sql.insert[1]));
+        assertFalse(java.util.Arrays.asList(sql.insert).contains(code));
+        sql.failAudit = true;
+        var failure = assertThrows(IllegalStateException.class, () -> redeem(flow, code));
+        assertNull(failure.getCause());
+        assertFalse(sql.consumed);
+        assertNull(sql.sessionRow);
+        assertNull(sql.refreshDigest);
+        assertTrue(sql.refreshRows.isEmpty());
+        assertTrue(sql.sessionAudit.isEmpty());
+        sql.failAudit = false;
+        sql.failSessionAudit = true;
+        assertThrows(IllegalStateException.class, () -> redeem(flow, code));
+        assertFalse(sql.consumed);
+        assertNull(sql.sessionRow);
+        assertTrue(sql.refreshRows.isEmpty());
+        assertEquals(List.of("CODE_ISSUED"), sql.audit);
+        sql.failSessionAudit = false;
+        var result = redeem(flow, code);
+        assertTrue(java.util.Arrays.equals(TokenDigests.lookup(result.refreshToken()), sql.refreshDigest));
+        assertTrue(sql.consumed);
+        assertThrows(OAuth2AuthenticationException.class, () -> redeem(flow, code));
+        assertEquals(List.of("CODE_ISSUED", "CODE_REDEEMED"), sql.audit);
+        var sessions = new Sessions(SESSION_POLICY, clientPolicy, trust,
+                new NimbusJwtEncoder(new ImmutableJWKSet<>(new JWKSet(signingKey))), KEY, clock,
+                new JdbcSessions(new OAuthDatabase(sql, sql)));
+        var rotated = sessions.rotate(CLIENT, clientSecret, result.refreshToken()).orElseThrow();
+        assertTrue(java.util.Arrays.equals(TokenDigests.lookup(rotated.refreshToken()), sql.refreshDigest));
+        assertTrue(sessions.rotate(CLIENT, clientSecret, result.refreshToken()).isEmpty());
+        assertNotNull(sql.sessionRevoked);
+        assertTrue(sessions.rotate(CLIENT, clientSecret, rotated.refreshToken()).isEmpty());
+        assertEquals(List.of("SESSION_CREATED", "REFRESH_ROTATED", "REFRESH_REUSED"), sql.sessionAudit);
+    }
+
+    @Test
+    void refreshRotationRejectsOtherClientsAndCommitsRevocationOnReuse() {
+        var fixture = new SessionFixture();
+        var sessions = sessions(fixture);
+        String original = fixture.credential;
+        assertTrue(sessions.rotate("other-bff", otherSecret, original).isEmpty());
+        assertTrue(sessions.rotate(CLIENT, otherSecret, original).isEmpty());
+        assertTrue(fixture.events.isEmpty());
+        var rotated = sessions.rotate(CLIENT, clientSecret, original).orElseThrow();
+        assertFalse(rotated.toString().contains(rotated.refreshToken()));
+        assertTrue(!original.equals(rotated.refreshToken()));
+        assertTrue(sessions.authorizes(rotated.access().getTokenValue(), CLIENT, SCOPES, SCOPE, SUBJECT::equals));
+        assertTrue(sessions.rotate("other-bff", otherSecret, original).isEmpty());
+        assertNull(fixture.state.revoked());
+        assertTrue(sessions.rotate(CLIENT, clientSecret, original).isEmpty());
+        assertNotNull(fixture.state.revoked());
+        assertTrue(sessions.rotate(CLIENT, clientSecret, rotated.refreshToken()).isEmpty());
+        assertFalse(sessions.authorizes(rotated.access().getTokenValue(), CLIENT, SCOPES, SCOPE, SUBJECT::equals));
+        assertEquals(List.of(Sessions.Event.REFRESH_ROTATED, Sessions.Event.REFRESH_REUSED), fixture.events);
+    }
+
+    @Test
+    void simulatedConcurrentRefreshHasOneSuccessAndRevokesFamily() throws Exception {
+        var fixture = new SessionFixture();
+        var sessions = sessions(fixture);
+        try (var executor = java.util.concurrent.Executors.newFixedThreadPool(2)) {
+            var barrier = new java.util.concurrent.CyclicBarrier(2);
+            java.util.concurrent.Callable<Boolean> request = () -> {
+                barrier.await(5, java.util.concurrent.TimeUnit.SECONDS);
+                return sessions.rotate(CLIENT, clientSecret, fixture.credential).isPresent();
+            };
+            var first = executor.submit(request);
+            var second = executor.submit(request);
+            assertNotEquals(first.get(5, java.util.concurrent.TimeUnit.SECONDS),
+                    second.get(5, java.util.concurrent.TimeUnit.SECONDS));
+        }
+        assertNotNull(fixture.state.revoked());
+        assertEquals(List.of(Sessions.Event.REFRESH_ROTATED, Sessions.Event.REFRESH_REUSED), fixture.events);
+    }
+
+    @Test
+    void refreshAuditFailureRollsBackAndAmbiguousCommitIsNeverRetried() {
+        var fixture = new SessionFixture();
+        var sessions = sessions(fixture);
+        fixture.failAudit = true;
+        assertThrows(IllegalStateException.class, () -> sessions.rotate(CLIENT, clientSecret, fixture.credential));
+        assertTrue(fixture.events.isEmpty());
+        fixture.failAudit = false;
+        fixture.loseCommit = true;
+        assertThrows(IllegalStateException.class, () -> sessions.rotate(CLIENT, clientSecret, fixture.credential));
+        assertEquals(2, fixture.attempts);
+        assertEquals(List.of(Sessions.Event.REFRESH_ROTATED), fixture.events);
+        fixture.loseCommit = false;
+        fixture.failAudit = true;
+        assertThrows(IllegalStateException.class, () -> sessions.rotate(CLIENT, clientSecret, fixture.credential));
+        assertNull(fixture.state.revoked());
+        fixture.failAudit = false;
+        assertTrue(sessions.rotate(CLIENT, clientSecret, fixture.credential).isEmpty());
+        assertNotNull(fixture.state.revoked());
+    }
+
+    @Test
+    void expiryDisablementRevisionChangesAndPermissionRemovalDenyCurrentAccess() {
+        var fixture = new SessionFixture();
+        var sessions = sessions(fixture);
+        var value = sessions.rotate(CLIENT, clientSecret, fixture.credential).orElseThrow();
+        String access = value.access().getTokenValue();
+        assertFalse(sessions.authorizes(access, CLIENT, SCOPES, SCOPE, subject -> false));
+        fixture.permissions = Set.of();
+        assertFalse(sessions.authorizes(access, CLIENT, SCOPES, SCOPE, subject -> true));
+        assertTrue(sessions.rotate(CLIENT, clientSecret, value.refreshToken()).isEmpty());
+        fixture.permissions = SCOPES;
+        fixture.loseCommit = true;
+        assertFalse(sessions.authorizes(access, CLIENT, SCOPES, SCOPE, subject -> true));
+        fixture.loseCommit = false;
+        fixture.revision = 4L;
+        assertFalse(sessions.authorizes(access, CLIENT, SCOPES, SCOPE, subject -> true));
+        assertTrue(sessions.rotate(CLIENT, clientSecret, value.refreshToken()).isEmpty());
+        fixture.revision = null;
+        assertFalse(sessions.authorizes(access, CLIENT, SCOPES, SCOPE, subject -> true));
+        assertTrue(sessions.rotate(CLIENT, clientSecret, value.refreshToken()).isEmpty());
+        fixture.revision = 3L;
+        clock.now = clock.now.plus(SESSION_POLICY.refresh());
+        assertTrue(sessions.rotate(CLIENT, clientSecret, value.refreshToken()).isEmpty());
+        assertFalse(sessions.expire(SUBJECT, SESSION));
+        clock.now = clock.now.plus(SESSION_POLICY.idle());
+        assertTrue(sessions.expire(SUBJECT, SESSION));
+        assertEquals(Sessions.Event.SESSION_EXPIRED, fixture.events.getLast());
+    }
+
+    @Test
+    void logoutAndAdministrativeRevocationRequireCurrentBoundSessionAndPermission() {
+        var fixture = new SessionFixture();
+        fixture.useAdminScope();
+        var sessions = sessions(fixture);
+        var allowed = fixture.state.scopes();
+        var value = sessions.rotate(CLIENT, clientSecret, fixture.credential).orElseThrow();
+        String access = value.access().getTokenValue();
+        fixture.permissions = SCOPES;
+        assertFalse(sessions.administrativelyRevoke(access, CLIENT, allowed, SUBJECT, SESSION));
+        fixture.permissions = allowed;
+        assertFalse(sessions.administrativelyRevoke(access, CLIENT, allowed, UUID.randomUUID(), SESSION));
+        assertTrue(sessions.administrativelyRevoke(access, CLIENT, allowed, SUBJECT, SESSION));
+        assertFalse(sessions.logout(access, CLIENT, allowed));
+        assertEquals(Sessions.Event.SESSION_REVOKED, fixture.events.getLast());
+
+        var logoutFixture = new SessionFixture();
+        var logout = sessions(logoutFixture);
+        String active = logout.rotate(CLIENT, clientSecret, logoutFixture.credential).orElseThrow().access().getTokenValue();
+        assertTrue(logout.logout(active, CLIENT, SCOPES));
+        assertFalse(logout.authorizes(active, CLIENT, SCOPES, SCOPE, subject -> true));
+        assertEquals(Sessions.Event.SESSION_LOGOUT, logoutFixture.events.getLast());
+    }
+
+    private Sessions sessions(SessionFixture fixture) {
+        var clients = new OAuthClients(List.of(registration(CLIENT, REDIRECT, AuthorizationGrantType.AUTHORIZATION_CODE),
+                registration("other-bff", REDIRECT, AuthorizationGrantType.AUTHORIZATION_CODE)));
+        return new Sessions(SESSION_POLICY, clients, trust(),
+                new NimbusJwtEncoder(new ImmutableJWKSet<>(new JWKSet(signingKey))), KEY, clock, fixture);
+    }
+
+    private final class SessionFixture implements Sessions.Transactions {
+        private Sessions.State state = new Sessions.State(SESSION, UUID.randomUUID(), SUBJECT, 3, CLIENT,
+                CLIENT, AUDIENCE, SCOPES, clock.now, clock.now, clock.now.plus(SESSION_POLICY.absolute()),
+                clock.now.plus(SESSION_POLICY.idle()), null);
+        private final Sessions.Renewal root = Sessions.newRefresh(SESSION_POLICY, clock.now, state.idleExpiry());
+        private final String credential = root.value();
+        private final java.util.Map<String, Sessions.Refresh> refreshes = new java.util.HashMap<>(
+                java.util.Map.of(digestKey(TokenDigests.lookup(credential)), root.token()));
+        private final List<Sessions.Event> events = new ArrayList<>();
+        private Long revision = 3L;
+        private Set<String> permissions = SCOPES;
+        private boolean failAudit;
+        private boolean loseCommit;
+        private int attempts;
+
+        void useAdminScope() {
+            permissions = Set.of(SCOPE, Sessions.REVOKE_PERMISSION);
+            state = new Sessions.State(state.id(), state.authorization(), state.account(), state.revision(),
+                    state.registration(), state.client(), state.audience(), permissions, state.authenticated(), state.created(),
+                    state.absoluteExpiry(), state.idleExpiry(), state.revoked());
+        }
+
+        @Override
+        public synchronized <T> T refresh(byte[] digest, Function<Sessions.Work, T> operation) {
+            attempts++;
+            return execute(digestKey(digest), operation);
+        }
+
+        @Override
+        public synchronized <T> T account(UUID subject, Function<Sessions.Work, T> operation) {
+            return execute(null, operation);
+        }
+
+        @Override
+        public synchronized <T> T administration(UUID actor, UUID subject, Function<Sessions.Work, T> operation) {
+            return execute(null, operation);
+        }
+
+        private <T> T execute(String digest, Function<Sessions.Work, T> operation) {
+            var prior = state;
+            var before = new java.util.HashMap<>(refreshes);
+            int eventsBefore = events.size();
+            T result;
+            try {
+                result = operation.apply(new Sessions.Work() {
+                    @Override public Long revision(UUID subject) { return SUBJECT.equals(subject) ? revision : null; }
+                    @Override public Sessions.State session(UUID id) { return SESSION.equals(id) ? state : null; }
+                    @Override public Sessions.State refreshSession() { return refreshes.containsKey(digest) ? state : null; }
+                    @Override public Sessions.Refresh refresh() { return refreshes.get(digest); }
+                    @Override public boolean permits(UUID subject, Set<String> values) {
+                        return SUBJECT.equals(subject) && permissions.containsAll(values);
+                    }
+                    @Override public void consume(Sessions.Refresh token, Instant now) {
+                        assertEquals(token, refreshes.get(digest));
+                        assertNull(token.consumed());
+                        refreshes.put(digest, new Sessions.Refresh(token.id(), token.issued(), token.expires(), now));
+                    }
+                    @Override public void successor(Sessions.State session, Sessions.Refresh token, byte[] hash,
+                                                    UUID predecessor, Instant idle) {
+                        assertEquals(predecessor, refreshes.get(digest).id());
+                        assertNotNull(refreshes.get(digest).consumed());
+                        refreshes.put(digestKey(hash), token);
+                        state = updated(idle, null);
+                    }
+                    @Override public void revoke(Sessions.State session, Instant now) {
+                        state = updated(state.idleExpiry(), now);
+                    }
+                    @Override public void audit(Sessions.Event event, UUID actor, Sessions.State session, UUID token,
+                                                Instant now) {
+                        if (failAudit) {
+                            throw new IllegalStateException("Synthetic audit failure");
+                        }
+                        events.add(event);
+                    }
+                });
+            } catch (RuntimeException failure) {
+                state = prior;
+                refreshes.clear();
+                refreshes.putAll(before);
+                events.subList(eventsBefore, events.size()).clear();
+                throw failure;
+            }
+            if (loseCommit) {
+                throw new IllegalStateException("Synthetic lost commit acknowledgement");
+            }
+            return result;
+        }
+
+        private Sessions.State updated(Instant idle, Instant revoked) {
+            return new Sessions.State(state.id(), state.authorization(), state.account(), state.revision(),
+                    state.registration(), state.client(), state.audience(), state.scopes(), state.authenticated(),
+                    state.created(), state.absoluteExpiry(), idle, revoked);
+        }
+    }
+
+    private static String digestKey(byte[] value) {
+        return java.util.HexFormat.of().formatHex(value);
+    }
+
+    private static final class CodeSql extends org.springframework.jdbc.core.JdbcTemplate
+            implements org.springframework.transaction.support.TransactionOperations {
+        Object[] insert;
+        boolean consumed;
+        boolean failAudit;
+        boolean failSessionAudit;
+        byte[] refreshDigest;
+        Object[] sessionRow;
+        java.time.OffsetDateTime sessionRevoked;
+        final java.util.Map<String, Object[]> refreshRows = new java.util.HashMap<>();
+        final java.util.Map<UUID, Object> refreshConsumed = new java.util.HashMap<>();
+        final List<String> audit = new ArrayList<>();
+        final List<String> sessionAudit = new ArrayList<>();
+        final List<String> locks = new ArrayList<>();
+
+        @Override
+        public synchronized <T> T execute(org.springframework.transaction.support.TransactionCallback<T> action) {
+            var previous = insert;
+            boolean previousConsumption = consumed;
+            var previousRefresh = refreshDigest;
+            var previousSession = sessionRow == null ? null : sessionRow.clone();
+            var previousRevocation = sessionRevoked;
+            var previousRows = new java.util.HashMap<>(refreshRows);
+            var previousConsumed = new java.util.HashMap<>(refreshConsumed);
+            int previousCodeAudit = audit.size();
+            int previousSessionAudit = sessionAudit.size();
+            locks.clear();
+            try {
+                return action.doInTransaction(new org.springframework.transaction.support.SimpleTransactionStatus());
+            } catch (RuntimeException failure) {
+                insert = previous;
+                consumed = previousConsumption;
+                refreshDigest = previousRefresh;
+                sessionRow = previousSession;
+                sessionRevoked = previousRevocation;
+                refreshRows.clear();
+                refreshRows.putAll(previousRows);
+                refreshConsumed.clear();
+                refreshConsumed.putAll(previousConsumed);
+                audit.subList(previousCodeAudit, audit.size()).clear();
+                sessionAudit.subList(previousSessionAudit, sessionAudit.size()).clear();
+                throw failure;
+            }
+        }
+
+        @Override
+        public <T> List<T> query(String sql, org.springframework.jdbc.core.RowMapper<T> mapper, Object... args) {
+            if (sql.contains("JOIN identity.oauth_refresh")) {
+                return refreshRows.containsKey(digestKey((byte[]) args[0]))
+                        ? map(mapper, java.util.Map.of(1, SUBJECT, 2, sessionRow[0])) : List.of();
+            }
+            if (sql.contains("SELECT account_id FROM identity.oauth_session")) {
+                return sessionRow[0].equals(args[0]) ? map(mapper, java.util.Map.of(1, SUBJECT)) : List.of();
+            }
+            if (sql.contains("identity.oauth_session WHERE")) {
+                assertEquals(List.of("account", "credential"), locks);
+                locks.add("session");
+                var row = new java.util.HashMap<>(named(sessionRow, List.of("session_id", "authorization_id",
+                        "account_id", "credential_revision", "registration_id", "client_id", "audience", "scopes",
+                        "authenticated_at", "created_at", "absolute_expiry", "idle_expiry")));
+                row.put("revoked_at", sessionRevoked);
+                return map(mapper, row);
+            }
+            if (sql.contains("FROM identity.oauth_refresh")) {
+                assertEquals(List.of("account", "credential", "session"), locks);
+                locks.add("refresh");
+                var token = refreshRows.get(digestKey((byte[]) args[1]));
+                var row = new java.util.HashMap<>(named(token, List.of("token_id", "token_digest", "session_id",
+                        "predecessor_id", "issued_at", "expires_at")));
+                row.put("consumed_at", refreshConsumed.get(token[0]));
+                return map(mapper, row);
+            }
+            if (sql.contains("SELECT account_id FROM identity.oauth_code")) {
+                assertArrayEquals((byte[]) insert[1], (byte[]) args[0]);
+                return map(mapper, java.util.Map.of(1, SUBJECT));
+            }
+            if (sql.contains("SELECT account_status")) {
+                locks.add("account");
+                return map(mapper, java.util.Map.of(1, "ACTIVE"));
+            }
+            if (sql.contains("SELECT credential_revision")) {
+                assertEquals(List.of("account"), locks);
+                locks.add("credential");
+                return map(mapper, java.util.Map.of(1, 3L));
+            }
+            assertEquals(List.of("account", "credential"), locks);
+            locks.add("code");
+            var names = List.of("authorization_id", "code_digest", "account_id", "credential_revision",
+                    "registration_id", "client_id", "redirect_uri", "pkce_challenge", "pkce_method", "scopes",
+                    "audience", "issued_at", "expires_at", "authenticated_at");
+            var row = named(insert, names);
+            if (consumed) {
+                row.put("consumed_at", insert[11]);
+            }
+            return map(mapper, row);
+        }
+
+        private java.util.Map<Object, Object> named(Object[] fields, List<String> names) {
+            var row = new java.util.HashMap<Object, Object>();
+            for (int index = 0; index < names.size(); index++) {
+                row.put(names.get(index), fields[index]);
+            }
+            return row;
+        }
+
+        private <T> List<T> map(org.springframework.jdbc.core.RowMapper<T> mapper, java.util.Map<?, ?> values) {
+            var row = (java.sql.ResultSet) java.lang.reflect.Proxy.newProxyInstance(getClass().getClassLoader(),
+                    new Class<?>[] {java.sql.ResultSet.class}, (proxy, method, args) -> values.get(args[0]));
+            try {
+                return java.util.Collections.singletonList(mapper.mapRow(row, 0));
+            } catch (java.sql.SQLException failure) {
+                throw new AssertionError(failure);
+            }
+        }
+
+        @Override
+        public <T> List<T> queryForList(String sql, Class<T> type, Object... args) {
+            return List.of(type.cast(SCOPE));
+        }
+
+        @Override
+        public int update(String sql, Object... args) {
+            if (sql.startsWith("INSERT INTO identity.oauth_code")) {
+                assertEquals(List.of("account", "credential"), locks);
+                insert = args;
+            } else if (sql.startsWith("UPDATE identity.oauth_code")) {
+                assertEquals(List.of("account", "credential", "code"), locks);
+                assertTrue(sql.contains("consumed_at IS NULL") && sql.contains("expires_at > statement_timestamp()"));
+                consumed = true;
+            } else if (sql.startsWith("INSERT INTO identity.oauth_session (")) {
+                assertEquals(List.of("account", "credential", "code"), locks);
+                sessionRow = args;
+            } else if (sql.startsWith("INSERT INTO identity.oauth_refresh")) {
+                refreshDigest = (byte[]) args[1];
+                refreshRows.put(digestKey(refreshDigest), args);
+            } else if (sql.startsWith("UPDATE identity.oauth_refresh")) {
+                assertEquals(List.of("account", "credential", "session", "refresh"), locks);
+                assertNull(refreshConsumed.put((UUID) args[1], args[0]));
+            } else if (sql.startsWith("UPDATE identity.oauth_session SET idle_expiry")) {
+                sessionRow[11] = args[0];
+            } else if (sql.startsWith("UPDATE identity.oauth_session SET revoked_at")) {
+                sessionRevoked = (java.time.OffsetDateTime) args[0];
+            } else if (sql.startsWith("INSERT INTO identity.oauth_session_audit")) {
+                if (failSessionAudit) {
+                    throw new org.springframework.dao.DataIntegrityViolationException("Synthetic session audit failure");
+                }
+                sessionAudit.add((String) args[5]);
+            } else {
+                assertTrue(sql.startsWith("INSERT INTO identity.oauth_audit"));
+                if (failAudit) {
+                    throw new org.springframework.dao.DataIntegrityViolationException("Simulated sensitive detail");
+                }
+                audit.add((String) args[4]);
+            }
+            return 1;
+        }
+    }
+
+    @Test
     void validatesSignatureAlgorithmKeyTypeAndClaims() throws Exception {
         assertAccepted(signed(signingKey, KEY, JWSAlgorithm.RS256, "at+jwt", claims().build()));
         assertRejected(signed(otherKey, KEY, JWSAlgorithm.RS256, "at+jwt", claims().build()));
@@ -189,6 +614,8 @@ class OAuthFoundationTest {
         assertRejected(claims().audience(List.of(AUDIENCE, "other")));
         assertRejected(claims().audience(List.of()));
         assertRejected(claims().subject("malformed"));
+        assertRejected(claims().claim("sid", "malformed"));
+        assertRejected(claims().claim("sid", null));
         assertRejected(claims().claim("scope", "conversation.read admin"));
         assertRejected(claims().claim("scope", List.of(SCOPE)));
         assertRejected(claims().claim("client_id", "other-bff"));
@@ -205,6 +632,9 @@ class OAuthFoundationTest {
         assertThrows(IllegalArgumentException.class, () -> new AccessTokens(ISSUER, AUDIENCE,
                 List.of(signingKey.toPublicJWK(), signingKey.toPublicJWK()), clock));
         assertThrows(IllegalArgumentException.class, () -> trust().requireSigningKey("unknown"));
+        var encoder = new NimbusJwtEncoder(new ImmutableJWKSet<>(new JWKSet(signingKey)));
+        var deadline = clock.now.plusSeconds(59);
+        assertEquals(deadline, trust().issue(encoder, KEY, SUBJECT, CLIENT, SCOPES, SESSION, deadline).getExpiresAt());
     }
 
     private AuthorizationCodes flow() {
@@ -222,8 +652,7 @@ class OAuthFoundationTest {
         return issue(flow, REDIRECT, SCOPES, challenge, "S256", AUDIENCE).getAuthorizationCode().getTokenValue();
     }
 
-    private static org.springframework.security.oauth2.server.authorization.authentication.OAuth2AccessTokenAuthenticationToken
-            redeem(AuthorizationCodes flow, String code) {
+    private static AuthorizationCodes.Exchange redeem(AuthorizationCodes flow, String code) {
         return flow.redeem(CLIENT, clientSecret, code, REDIRECT, VERIFIER);
     }
 
@@ -231,16 +660,19 @@ class OAuthFoundationTest {
             .OAuth2AuthorizationCodeRequestAuthenticationToken issue(AuthorizationCodes flow, String redirect,
                     Set<String> scopes, String challenge, String method, String audience) {
         var principal = UsernamePasswordAuthenticationToken.authenticated(SUBJECT.toString(), null, List.of());
-        return flow.issue(principal, 3, ISSUER + "/oauth2/authorize", CLIENT, redirect, "s".repeat(43),
+        return flow.issue(principal, 3, Instant.now().minusSeconds(5), ISSUER + "/oauth2/authorize", CLIENT, redirect, "s".repeat(43),
                 scopes, challenge, method, audience);
     }
 
     private static RegisteredClient registration(String id, String redirect, AuthorizationGrantType grant) {
         return RegisteredClient.withId(id).clientId(id).clientSecret(CLIENT.equals(id) ? clientVerifier : otherVerifier)
                 .clientAuthenticationMethod(ClientAuthenticationMethod.CLIENT_SECRET_BASIC)
-                .authorizationGrantType(grant).redirectUri(redirect).redirectUri(REDIRECT + "-second").scope(SCOPE)
+                .authorizationGrantType(grant).authorizationGrantType(AuthorizationGrantType.REFRESH_TOKEN)
+                .redirectUri(redirect).redirectUri(REDIRECT + "-second")
+                .scope(SCOPE).scope(Sessions.REVOKE_PERMISSION)
                 .clientSettings(ClientSettings.builder().requireProofKey(true).build())
-                .tokenSettings(TokenSettings.builder().authorizationCodeTimeToLive(OAuthClients.CODE_LIFETIME)
+                .tokenSettings(TokenSettings.builder().reuseRefreshTokens(false)
+                        .authorizationCodeTimeToLive(OAuthClients.CODE_LIFETIME)
                         .accessTokenTimeToLive(AccessTokens.LIFETIME).build()).build();
     }
 
@@ -253,7 +685,7 @@ class OAuthFoundationTest {
         return new JWTClaimsSet.Builder().issuer(ISSUER).subject(SUBJECT.toString()).audience(AUDIENCE)
                 .issueTime(java.util.Date.from(issued)).notBeforeTime(java.util.Date.from(issued))
                 .expirationTime(java.util.Date.from(issued.plus(AccessTokens.LIFETIME))).jwtID(UUID.randomUUID().toString())
-                .claim("client_id", CLIENT).claim("scope", SCOPE);
+                .claim("client_id", CLIENT).claim("scope", SCOPE).claim("sid", SESSION.toString());
     }
 
     private void assertAccepted(String compact) {
@@ -315,6 +747,15 @@ class OAuthFoundationTest {
                     }
                     stagedAudit.add(event);
                     updatedIds.add(id.toString());
+                }
+
+                @Override
+                public Sessions.Grant startSession(OAuth2Authorization authorization) {
+                    var now = Instant.now();
+                    var state = new Sessions.State(SESSION, UUID.fromString(authorization.getId()), SUBJECT, 3,
+                            CLIENT, CLIENT, AUDIENCE, SCOPES, now, now, now.plus(SESSION_POLICY.absolute()),
+                            now.plus(SESSION_POLICY.idle()), null);
+                    return new Sessions.Grant(state, Sessions.newRefresh(SESSION_POLICY, now, state.idleExpiry()).value());
                 }
             });
             for (String id : updatedIds) {

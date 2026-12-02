@@ -1,5 +1,7 @@
 # Phase 4.4 Identity OAuth foundation
 
+Phase 4.5 builds on this baseline with offline JDBC code persistence, session-bound access tokens and refresh families. See [Identity session foundation](identity-session-foundation.md) for the current flow and remaining acceptance.
+
 Identity owns user authorization. The loopback foundation application still serves only the three health routes and returns 503 for readiness. The OAuth classes have no Spring bean registration, filter chain or controller. The standalone Spring Security modules add protocol and JOSE components without adding a Boot OAuth starter.
 
 ## Framework and standards
