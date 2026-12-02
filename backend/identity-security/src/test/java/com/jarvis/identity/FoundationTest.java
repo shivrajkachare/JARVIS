@@ -20,6 +20,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 @ActiveProfiles("test")
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
+        properties = {"spring.datasource.url=jdbc:invalid:foundation-must-not-connect", "spring.flyway.enabled=true"},
         useMainMethod = SpringBootTest.UseMainMethod.ALWAYS)
 class FoundationTest {
     @LocalServerPort
@@ -74,6 +75,8 @@ class FoundationTest {
     void hasNoDefaultUserOrInfrastructureClients() {
         assertTrue(context.getBeansOfType(UserDetailsService.class).isEmpty());
         assertTrue(context.getBeansOfType(javax.sql.DataSource.class).isEmpty());
+        assertTrue(context.getBeansOfType(org.springframework.transaction.PlatformTransactionManager.class).isEmpty());
+        assertTrue(context.getBeansOfType(com.jarvis.identity.domain.IdentityPersistence.class).isEmpty());
         assertFalse(Arrays.stream(context.getBeanDefinitionNames()).anyMatch(List.of(
                 "kafkaAdmin", "kafkaTemplate", "kafkaProducerFactory", "kafkaConsumerFactory")::contains));
     }

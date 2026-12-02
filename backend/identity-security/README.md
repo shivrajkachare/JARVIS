@@ -1,6 +1,6 @@
 # identity-security
 
-Owns future user identity, authentication, platform permissions and security audit. Phase 3.13 provides the executable service and the local health contract.
+Owns user identity, authentication, platform permissions and security audit. The executable service currently provides the local health contract. The domain and JDBC persistence foundation is implemented for offline validation.
 
 From `D:\JARVIS` in PowerShell, use the backend wrapper and Java 21.
 
@@ -14,4 +14,4 @@ The default listener is `127.0.0.1:8101`. Override `SERVER_PORT` in the local pr
 
 `GET /health/live` and `GET /api/v1/health` report liveness. `GET /health/ready` returns 503 while the protected workload is unavailable. The local foundation denies other routes and has no default users. An authenticated environment or a different bind address is rejected during startup.
 
-Identity has no initial application-topic access or Kafka client dependency. This phase has no PostgreSQL client or migration execution. See the [backend guide](../README.md) for configuration and runtime acceptance gates.
+Identity has no initial application-topic access or Kafka client dependency. PostgreSQL JDBC is available to the internal persistence adapter. The health-only application wires no DataSource and runs no migrations. The Flyway deployment profile is opt-in and has no bound Maven goal. See [Identity persistence](../../docs/identity-persistence.md) for the schema, offline tests and pending live checks, and the [backend guide](../README.md) for runtime acceptance gates.

@@ -11,7 +11,21 @@
     </parent>
     <artifactId>identity-security</artifactId>
 
+    <properties>
+        <!-- Security fixes after the parent BOM's 42.7.14. -->
+        <postgresql.version>42.7.15</postgresql.version>
+    </properties>
+
     <dependencies>
+        <dependency>
+            <groupId>org.springframework</groupId>
+            <artifactId>spring-jdbc</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.postgresql</groupId>
+            <artifactId>postgresql</artifactId>
+            <scope>runtime</scope>
+        </dependency>
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-webmvc</artifactId>
@@ -45,4 +59,56 @@
             </plugin>
         </plugins>
     </build>
+
+    <profiles>
+        <!-- Deployment tooling only. No goal is bound to the Maven lifecycle. -->
+        <profile>
+            <id>identity-migration-tooling</id>
+            <properties>
+                <flyway.jackson.version>3.1.9</flyway.jackson.version>
+            </properties>
+            <build>
+                <plugins>
+                    <plugin>
+                        <groupId>org.flywaydb</groupId>
+                        <artifactId>flyway-maven-plugin</artifactId>
+                        <version>${flyway.version}</version>
+                        <configuration>
+                            <defaultSchema>identity</defaultSchema>
+                            <createSchemas>false</createSchemas>
+                            <cleanDisabled>true</cleanDisabled>
+                        </configuration>
+                        <dependencies>
+                            <dependency>
+                                <groupId>org.flywaydb</groupId>
+                                <artifactId>flyway-database-postgresql</artifactId>
+                                <version>${flyway.version}</version>
+                            </dependency>
+                            <dependency>
+                                <groupId>org.postgresql</groupId>
+                                <artifactId>postgresql</artifactId>
+                                <version>${postgresql.version}</version>
+                            </dependency>
+                            <!-- Keep plugin-local Jackson aligned and above Flyway's vulnerable 3.1.4. -->
+                            <dependency>
+                                <groupId>tools.jackson.dataformat</groupId>
+                                <artifactId>jackson-dataformat-toml</artifactId>
+                                <version>${flyway.jackson.version}</version>
+                            </dependency>
+                            <dependency>
+                                <groupId>tools.jackson.core</groupId>
+                                <artifactId>jackson-core</artifactId>
+                                <version>${flyway.jackson.version}</version>
+                            </dependency>
+                            <dependency>
+                                <groupId>tools.jackson.core</groupId>
+                                <artifactId>jackson-databind</artifactId>
+                                <version>${flyway.jackson.version}</version>
+                            </dependency>
+                        </dependencies>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
+    </profiles>
 </project>

@@ -14,16 +14,28 @@ public final class IdentityAccount {
     private final Set<String> roleIds;
 
     private IdentityAccount(UUID id, Status status, Set<String> roleIds) {
-        if (id == null || id.version() != 4 || id.variant() != 2) {
-            throw new IllegalArgumentException("A version 4 account identifier is required");
-        }
-        this.id = id;
+        this.id = requireId(id);
         this.status = Objects.requireNonNull(status);
         this.roleIds = Set.copyOf(roleIds);
     }
 
+    static UUID requireId(UUID id) {
+        if (id == null || id.version() != 4 || id.variant() != 2) {
+            throw new IllegalArgumentException("A version 4 account identifier is required");
+        }
+        return id;
+    }
+
     static IdentityAccount pending(UUID id) {
         return new IdentityAccount(id, Status.PENDING, Set.of());
+    }
+
+    /** Reconstitutes a snapshot from the trusted Identity store. */
+    static IdentityAccount restore(UUID id, Status status, Set<String> roleIds) {
+        if (status != Status.ACTIVE && !roleIds.isEmpty()) {
+            throw new IllegalArgumentException("Inactive account cannot hold roles");
+        }
+        return new IdentityAccount(id, status, roleIds);
     }
 
     public UUID id() {
