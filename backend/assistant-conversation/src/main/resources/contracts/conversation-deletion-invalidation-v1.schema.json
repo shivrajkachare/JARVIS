@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Assistant conversation deletion invalidation emitted by the v1 outbox",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["eventId", "eventType", "schemaVersion", "occurredAt", "producer", "correlationId", "causationId", "aggregateId", "payload"],
+  "properties": {
+    "eventId": {"type": "string", "format": "uuid"},
+    "eventType": {"const": "conversation.memory-source-invalidated"},
+    "schemaVersion": {"const": 1},
+    "occurredAt": {"type": "string", "format": "date-time", "pattern": "Z$"},
+    "producer": {"const": "assistant-conversation"},
+    "correlationId": {"type": "string", "format": "uuid"},
+    "causationId": {"type": "null"},
+    "aggregateId": {"type": "string", "format": "uuid"},
+    "payload": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["sourceRevision", "sourceScopeId", "reason"],
+      "properties": {
+        "sourceRevision": {"type": "integer", "minimum": 1, "maximum": 9007199254740991},
+        "sourceScopeId": {"type": "string", "format": "uuid"},
+        "reason": {"const": "DELETED"}
+      }
+    }
+  }
+}

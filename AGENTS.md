@@ -144,6 +144,8 @@ Phase 4.5 offline implementation and validation are complete for Identity code a
 
 Phase 4.6 offline implementation and validation cover service identity, delegation and protected caller contracts. The offline checks passed 57 Identity tests, four Python delegation checks and six foundation contract checks. Live mutual TLS, trust provisioning, durable replay and audit storage, and authenticated workflow acceptance remain gated. See [service delegation foundation](docs/service-delegation-foundation.md).
 
+Phase 5 is in progress. Phase 5.1 conversation domain and Phase 5.2 Assistant-owned JDBC persistence, migration source and deletion outbox are offline-validated. The build passed 15 Assistant tests and six foundation contract checks. Protected routes, live PostgreSQL and Kafka acceptance, and the integrated Assistant workflow remain open. See the [Assistant foundation](backend/assistant-conversation/README.md#phase-51-and-52).
+
 Track these confirmed open activities regardless of milestone numbering:
 
 - Complete separately authorized isolated infrastructure lifecycle acceptance on an eligible environment before final foundation acceptance in Phases 3.16–3.17. The temporary laptop is ineligible for the isolated run. PostgreSQL protocol readiness was verified, and unavailable executable paths correctly leave process identity unknown. See [infrastructure validation and recovery](scripts/infrastructure.md#validation-and-proposed-live-test).

@@ -55,7 +55,8 @@ class FoundationTest {
 
     @Test
     void deniesAllOtherRoutesAndVerbsWithSafeResponses() throws Exception {
-        for (String path : List.of("/api/v1/private", "/actuator/env", "/actuator/configprops", "/error")) {
+        for (String path : List.of("/api/v1/private", "/api/v1/conversations", "/actuator/env",
+                "/actuator/configprops", "/error")) {
             var response = get(path);
             assertEquals(403, response.statusCode());
             assertTrue(response.headers().firstValue("Content-Type").orElseThrow()
@@ -68,6 +69,7 @@ class FoundationTest {
         assertEquals(403, post.statusCode());
         assertEquals("application/problem+json", post.headers().firstValue("Content-Type").orElseThrow());
         assertTrue(post.body().contains(post.headers().firstValue("X-Request-Id").orElseThrow()));
+        assertEquals(403, send("/api/v1/conversations", "POST").statusCode());
     }
 
     @Test

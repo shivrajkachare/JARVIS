@@ -87,6 +87,15 @@ For 4.4 and 4.6, validate cold start with trust distributed out of band, bounded
 
 Pair 4.1 with the offline transaction and audit design from 4.2. Pair 4.2 database acceptance with 4.3 provisioning once the same dedicated store and security fixtures are authorized. Pair 4.4 and 4.5 implementation where one coherent session/token model avoids rework, while recording OAuth negatives and refresh concurrency as separate gates. Develop 4.6 configuration and verification in parallel once the delegation contract is agreed. Keep live mTLS cross-runtime proof independent. Credential provisioning, migration and lifecycle windows require separate authorization from offline implementation. Preserve offline trust bootstrap and the acyclic REST graph. [Security design](security-and-configuration.md) · [Java foundation](java-foundation.md) · [Service boundaries](service-boundaries.md)
 
+## Phase 5 Assistant and Conversation
+
+| Milestone | Offline scope | Acceptance still required |
+| --- | --- | --- |
+| 5.1 Conversation and message domain | Owner-scoped conversations, lifecycle, role-specific message authorization, bounded content, ordered history, pagination and idempotency contracts | Protected ingress and verified user/service context. Apply REST-01/03/04/05/07 at the implemented boundaries |
+| 5.2 Assistant-owned persistence and outbox | JDBC transactions, versioned PostgreSQL migration source, durable idempotency and content-free deletion invalidation outbox | Isolated Flyway, grants, rollback, replay, restore and concurrency checks under PG-01/02/03/04. Deliver and consume the outbox under KAF-01/03/04 and preserve outage and reconciliation gates |
+
+These milestones prepare the protected conversation slice. Live authorization, Kafka relay and consumer integration, AI generation and permanent-laptop workload acceptance remain open.
+
 ## Maintainer decisions and risks
 
 1. Confirm scope for each subsequent implementation task and authorize runtime acceptance independently. The sequencing decision grants no deployment authority.
