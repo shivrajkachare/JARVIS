@@ -113,7 +113,7 @@ When asking the user to execute a command, give the shell or interface (CMD, Pow
 | 3.9 | REST API conventions | Design and final review complete. Runtime contract validation pending. See [REST API conventions](docs/rest-api-conventions.md). |
 | 3.10 | Kafka event contracts and topic strategy | Design and final review complete. Runtime integration and permanent-laptop validation pending. See [Kafka event contracts](docs/kafka-event-contracts.md). |
 | 3.11 | Error handling and logging | Design and final review complete. Runtime conformance, redaction and fault-injection tests pending. See [error handling and logging](docs/error-handling-and-logging.md). |
-| 3.12 | Security and configuration management | Pending |
+| 3.12 | Security and configuration management | Design and final review complete. Security implementation and runtime integration validation pending. See [security and configuration](docs/security-and-configuration.md). |
 | 3.13 | Java application foundation | Pending |
 | 3.14 | Python application foundation | Pending |
 | 3.15 | Resource-efficient runtime profiles | Pending |
@@ -126,7 +126,7 @@ The Windows PowerShell 5.1 parser reported zero errors. Earlier simulated logic 
 
 Track these confirmed open activities regardless of milestone numbering:
 
-- Complete separately authorized isolated infrastructure lifecycle acceptance. The temporary laptop is ineligible for the isolated run. PostgreSQL protocol readiness was verified, and unavailable executable paths correctly leave process identity unknown. See [infrastructure validation and recovery](scripts/infrastructure.md#validation-and-proposed-live-test).
+- Complete separately authorized isolated infrastructure lifecycle acceptance on an eligible environment before final foundation acceptance in Phases 3.16–3.17. The temporary laptop is ineligible for the isolated run. PostgreSQL protocol readiness was verified, and unavailable executable paths correctly leave process identity unknown. See [infrastructure validation and recovery](scripts/infrastructure.md#validation-and-proposed-live-test).
 - Independently validate permanent-laptop compatibility, Windows servicing, and resource consumption.
 - Validate pgvector compatibility with the target PostgreSQL installation.
 - Verify authenticated PostgreSQL access using least-privilege application roles.
