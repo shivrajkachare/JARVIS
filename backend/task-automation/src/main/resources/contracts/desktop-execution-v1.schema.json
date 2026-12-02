@@ -1,0 +1,151 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Task desktop execution Kafka envelopes v1",
+  "oneOf": [
+    {
+      "type": "object",
+      "required": [
+        "eventId",
+        "eventType",
+        "schemaVersion",
+        "occurredAt",
+        "producer",
+        "correlationId",
+        "causationId",
+        "aggregateId",
+        "payload"
+      ],
+      "properties": {
+        "eventId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,128}$"
+        },
+        "schemaVersion": {
+          "const": 1
+        },
+        "occurredAt": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "Z$"
+        },
+        "correlationId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "causationId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "aggregateId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "eventType": {
+          "const": "desktop.execution-requested"
+        },
+        "producer": {
+          "const": "task-automation"
+        },
+        "payload": {
+          "type": "object",
+          "required": [
+            "attemptId",
+            "targetWorkerId",
+            "taskRevision"
+          ],
+          "properties": {
+            "attemptId": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "targetWorkerId": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "taskRevision": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            }
+          }
+        }
+      }
+    },
+    {
+      "type": "object",
+      "required": [
+        "eventId",
+        "eventType",
+        "schemaVersion",
+        "occurredAt",
+        "producer",
+        "correlationId",
+        "causationId",
+        "aggregateId",
+        "payload"
+      ],
+      "properties": {
+        "eventId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,128}$"
+        },
+        "schemaVersion": {
+          "const": 1
+        },
+        "occurredAt": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "Z$"
+        },
+        "correlationId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "causationId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "aggregateId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "eventType": {
+          "const": "desktop.execution-reported"
+        },
+        "producer": {
+          "const": "desktop-automation"
+        },
+        "payload": {
+          "type": "object",
+          "required": [
+            "attemptId",
+            "outcome",
+            "code"
+          ],
+          "properties": {
+            "attemptId": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "outcome": {
+              "enum": [
+                "SUCCEEDED",
+                "FAILED",
+                "REFUSED",
+                "UNCERTAIN"
+              ]
+            },
+            "code": {
+              "enum": [
+                "COMPLETED",
+                "CONFIRMED_FAILURE",
+                "REFUSED",
+                "EXTERNAL_EFFECT_UNCONFIRMED"
+              ]
+            }
+          }
+        }
+      }
+    }
+  ]
+}

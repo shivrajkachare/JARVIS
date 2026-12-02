@@ -258,7 +258,7 @@ final class Tasks {
         return action.operation() + "|" + action.target() + "|" + action.parametersDigest();
     }
 
-    private static String digest(String value) {
+    static String digest(String value) {
         try {
             return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
                     .digest(value.getBytes(StandardCharsets.UTF_8)));
