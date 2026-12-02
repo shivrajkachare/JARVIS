@@ -140,6 +140,19 @@ After preflight, run `IdentityPostgresIT` against the documented V1 target first
 3. Approve test-key custody and operator procedures, account bootstrap and recovery, exact token lifetimes and policies, client registration and audit retention. Confirm cross-runtime authenticated peer visibility before choosing the deployment approach.
 4. Keep the profile closed where trust, fresh authorization, owned state or audit cannot be verified. Resource pressure, migration compatibility and ambiguous restores remain unresolved. A restored state or lost response must not revive expired credentials, stale memory or uncertain effects. Final application acceptance also requires feature-specific permission and adapter validation before real actions.
 
+## Phase 8 Task and Automation
+
+Phase 8 offline development proceeds while live conversation infrastructure is gated. The existing Java Task and Automation Service owns task state and approvals in its own PostgreSQL database. Identity remains the source of current authorization. AI proposals can supply candidate action data, but only a verified Java caller can make a decision. This slice leaves protected endpoints, scheduling and action dispatch disabled.
+
+| Milestone | Offline implementation | Acceptance still required |
+| --- | --- | --- |
+| 8.1 Task domain and lifecycle | Owner-scoped create and read, immutable action revisions, pending review, approval, rejection, revocation, expiry and cancellation. Each decision names the expected revision and requires current authorization. | Trusted Identity ingress and operation-specific policy, including required user approval. |
+| 8.2 Task persistence and approval foundation | V1 migration source and a Task-owned JDBC adapter. One transaction claims the owner-scoped idempotency key, locks the task, writes state and required audit, and commits the result receipt. | Isolated migration, runtime grants, multi-connection concurrency, rollback, reconciliation and restore. |
+
+Action data is an operation, target and canonical parameters digest. A later typed adapter must compute and verify the digest. A replayed command receipt describes the original result and confers no current authority. A changed action creates a new revision and resets approval. Approval ceases at its exclusive deadline even before expiry is materialized and audited. Scheduling, execution claims, approved dispatch and Kafka completion remain later work.
+
+Bounded offline Maven passed all 15 Task tests, including eight new domain and JDBC fixture tests, and all six foundation contract checks passed. The Task module uses the existing 42.7.15 PostgreSQL driver pin from Identity and Assistant. An initial offline attempt failed because the inherited 42.7.14 artifact was absent from the cache. Before any live run, approve migration and role provisioning, grant runtime SELECT/INSERT on revisions and INSERT only on audit, and withhold UPDATE/DELETE on both, and validate database concurrency, grants and restore.
+
 ## Phase 11 Basic web interface
 
 This phase advances independently from live service integration. The client is a Next.js App Router application and remains a same-origin server-side BFF boundary; frontend checks never substitute for Identity or Assistant authorization.
@@ -213,6 +226,8 @@ The new offline AI suite passed 71 tests. Mock HTTP fixtures exercised one-attem
 3. Separately approve an isolated Kafka KRaft mTLS profile, workload principals and default-deny topic/group ACLs. Verify Assistant outbox publication and the AI deletion consumer, including stale events, replay, rebalances, offset fencing and broker restart. Preserve the existing POC storage. [Kafka security](security-and-configuration.md#kafka-access-control) ? [Event contracts](kafka-event-contracts.md)
 
 4. Register the exact HTTPS OAuth callback and confidential client, provision workload TLS and signing/session encryption trust, and accept the protected profiles and disclosure policy. Approve one synthetic authenticated browser turn using the already verified Groq model. Verify the persisted user message, scoped AI call, reply, audit, logout and deletion, then complete permanent-laptop acceptance.
+
+**Alternate PostgreSQL location.** The non-admin runner owns C:/Users/91883_fguq5ef/Documents. Its ACL has an outside allow entry, so use it only as a parent for an atomically protected private checkout. The read-only scan found no reparse points or outside delete, delete-child, ACL-change or take-ownership grants along that chain. Ancestor owners were approved principals except the volume root, which is owned by Windows TrustedInstaller. C: had 63.64 GiB free. The proposed checkout is C:/Users/91883_fguq5ef/Documents/JARVIS-isolated. It is absent. The unchanged PowerShell guard and IdentityPostgresIT use backend/identity-security/target/identity-postgres-acceptance relative to that checkout and keep port 15432 fixed. Approve the exact out-of-workspace checkout and disposable path, provision and verify protected ACLs for the runner, SYSTEM and Administrators, and rerun the guard there before requesting separate live PostgreSQL approval.
 
 ## Phase 12 Job application and professional networking assistance
 
