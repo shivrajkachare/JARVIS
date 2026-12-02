@@ -16,7 +16,7 @@ npm.cmd run dev
 
 Open `http://127.0.0.1:3000`. Fixture conversations and generated replies are synthetic and stay in component memory for the current browser session. They are labeled as fixture output and do not call Java, Python or Groq.
 
-`JARVIS_FRONTEND_MODE` is server-only. Copy `.env.example` to a local `.env` if desired. Only the exact value `fixture` in a non-production environment enables the fixture. An absent or unknown value disables messaging, and production always disables fixture mode. `backend` selects the same-origin BFF path, but its route deliberately returns an RFC 9457 `503` until verified BFF authentication, session/CSRF handling, Identity handoff and Assistant acceptance are implemented. The browser receives no backend URL or bearer token. Do not use request headers or payloads as caller identity, add `NEXT_PUBLIC_` authentication settings, or store real credentials in browser storage.
+`JARVIS_FRONTEND_MODE` is server-only. Copy `.env.example` to a local `.env` if desired. Only the exact value `fixture` in a non-production environment enables the fixture. An absent or unknown value disables messaging, and production always disables fixture mode. `backend` selects the same-origin BFF path, but its route deliberately returns an RFC 9457 `503` until the live Identity, BFF session store and Assistant bindings pass acceptance. The browser receives no backend URL or bearer token. Do not use request headers or payloads as caller identity, add `NEXT_PUBLIC_` authentication settings, or store real credentials in browser storage.
 
 ## Checks
 
@@ -33,4 +33,10 @@ The tests use Node's built-in test runner. The frontend binds development and st
 
 ## Contract and scope
 
-Frontend DTOs follow the Assistant v1 OpenAPI conversation/message shapes. The API adapter uses `/api/v1/conversations`; its Next.js handler is intentionally unavailable until the approved server-side BFF trust and authentication flow is ready. Assistant remains authoritative for conversation ownership and Identity remains authoritative for authentication and permissions. Memory, retrieval, provider integrations and external actions are outside this milestone.
+Frontend DTOs follow the Assistant v1 OpenAPI conversation/message shapes. The API adapter uses `/api/v1/conversations`. The offline authenticated BFF covers the list operation. Assistant remains authoritative for conversation ownership and Identity remains authoritative for authentication and permissions. Memory, retrieval, provider integrations and external actions are outside this milestone.
+
+## Offline BFF security
+
+The server handlers implement login and logout POSTs and callback and session GETs under `/api/auth`. A trusted authorization adapter provides the Identity URL. The BFF binds S256 and the one-use callback state to a five-minute flow cookie. A separate opaque session cookie expires after 15 minutes. Both are host-only, Secure, HttpOnly and SameSite=Lax. Logout requires exact Origin and the session CSRF token. If Identity logout cannot be confirmed, the local session is still dropped. The store contract serializes rotation and logout. Tokens stay in server-side state.
+
+The token adapter uses confidential client Basic authentication. The BFF requests one Identity-issued `conversation.list` assertion per request, bound to a BFF-generated resource UUID, and the Assistant adapter sends it over bounded HTTPS with configured client TLS credentials and pinned CA trust. Java retains current authority and one-use enforcement. Tests inject controlled Identity, Assistant and store fixtures. The shipped routes return 503; activation requires accepted Java endpoints and trust, durable store and revocation, replay and audit acceptance. No runtime environment flag enables the security fixtures.
