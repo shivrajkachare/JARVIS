@@ -1,7 +1,5 @@
 package com.jarvis.identity;
 
-import java.net.InetAddress;
-import java.net.UnknownHostException;
 import java.nio.charset.StandardCharsets;
 import java.util.UUID;
 
@@ -21,22 +19,10 @@ class FoundationConfiguration {
     @Bean
     WebServerFactoryCustomizer<ConfigurableServletWebServerFactory> foundationBinding(Environment environment) {
         return factory -> {
-            if (!"local-foundation".equals(environment.getProperty("jarvis.environment"))) {
-                throw new IllegalStateException("Only the local-foundation JARVIS environment is supported");
-            }
-            if (!"127.0.0.1".equals(environment.getProperty("server.address"))) {
-                throw new IllegalStateException("The foundation requires server.address=127.0.0.1");
-            }
-            factory.setAddress(ipv4Loopback());
+            IdentityRuntimeSettings settings = IdentityRuntimeSettings.from(
+                    environment.getProperty("jarvis.environment"), environment.getProperty("server.address"));
+            factory.setAddress(settings.address());
         };
-    }
-
-    private static InetAddress ipv4Loopback() {
-        try {
-            return InetAddress.getByAddress(new byte[] {127, 0, 0, 1});
-        } catch (UnknownHostException e) {
-            throw new IllegalStateException("Invalid loopback address", e);
-        }
     }
 
     @Bean

@@ -80,8 +80,15 @@ class FoundationContracts(unittest.TestCase):
         for name in JAVA:
             with self.subTest(service=name):
                 source = java_source(name, "FoundationConfiguration")
+                settings = source
+                if name == "identity-security":
+                    self.assertIn("IdentityRuntimeSettings.from(", source)
+                    self.assertIn("factory.setAddress(settings.address())", source)
+                    settings = java_source(name, "IdentityRuntimeSettings")
+                self.assertIn('"local-foundation"', settings)
+                self.assertIn('"127.0.0.1"', settings)
                 for marker in (
-                    ".anyRequest().denyAll()", "local-foundation", "127.0.0.1",
+                    ".anyRequest().denyAll()",
                     "application/problem+json", "StandardCharsets.UTF_8",
                     "UUID.randomUUID()", "X-Request-Id", '"requestId"',
                 ):

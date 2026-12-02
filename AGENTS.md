@@ -126,6 +126,8 @@ The Windows PowerShell 5.1 parser reported zero errors. Earlier simulated logic 
 
 The [approved incremental implementation and acceptance roadmap](docs/implementation-acceptance-roadmap.md) allows offline Phase 4 work while Phase 3 acceptance remains open. Existing milestone statuses and acceptance gates still apply. Infrastructure, credential provisioning and operational acceptance require separate authorization.
 
+Phase 4.1 is finalized within the Identity domain and startup configuration scope. Final review reused the offline Java 21 build, 17 passing Identity tests and six passing foundation contract checks from the isolated run. Test process and listener cleanup were verified. Broader Identity roadmap work and live acceptance remain open. Phase 4.2 has not started. See the [Identity domain foundation](docs/identity-domain-foundation.md).
+
 Track these confirmed open activities regardless of milestone numbering:
 
 - Complete separately authorized isolated infrastructure lifecycle acceptance on an eligible environment before final foundation acceptance in Phases 3.16–3.17. The temporary laptop is ineligible for the isolated run. PostgreSQL protocol readiness was verified, and unavailable executable paths correctly leave process identity unknown. See [infrastructure validation and recovery](scripts/infrastructure.md#validation-and-proposed-live-test).
