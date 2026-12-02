@@ -56,7 +56,8 @@ class FoundationTest {
 
     @Test
     void deniesAllOtherRoutesAndVerbsWithSafeResponses() throws Exception {
-        for (String path : List.of("/api/v1/private", "/actuator/env", "/actuator/configprops", "/error")) {
+        for (String path : List.of("/api/v1/private", "/actuator/env", "/actuator/configprops", "/error",
+                "/login", "/oauth2/authorize", "/oauth2/jwks", "/.well-known/oauth-authorization-server")) {
             var response = get(path);
             assertEquals(403, response.statusCode());
             assertTrue(response.headers().firstValue("Content-Type").orElseThrow()
@@ -69,6 +70,10 @@ class FoundationTest {
         assertEquals(403, post.statusCode());
         assertEquals("application/problem+json", post.headers().firstValue("Content-Type").orElseThrow());
         assertTrue(post.body().contains(post.headers().firstValue("X-Request-Id").orElseThrow()));
+        for (String path : List.of("/oauth2/token", "/oauth2/register", "/connect/register",
+                "/oauth2/revoke", "/oauth2/introspect")) {
+            assertEquals(403, send(path, "POST").statusCode());
+        }
     }
 
     @Test
@@ -77,6 +82,10 @@ class FoundationTest {
         assertTrue(context.getBeansOfType(javax.sql.DataSource.class).isEmpty());
         assertTrue(context.getBeansOfType(org.springframework.transaction.PlatformTransactionManager.class).isEmpty());
         assertTrue(context.getBeansOfType(com.jarvis.identity.domain.IdentityPersistence.class).isEmpty());
+        assertTrue(context.getBeansOfType(org.springframework.security.oauth2.jwt.JwtEncoder.class).isEmpty());
+        assertTrue(context.getBeansOfType(org.springframework.security.oauth2.jwt.JwtDecoder.class).isEmpty());
+        assertTrue(context.getBeansOfType(org.springframework.security.oauth2.server.authorization
+                .OAuth2AuthorizationService.class).isEmpty());
         assertFalse(Arrays.stream(context.getBeanDefinitionNames()).anyMatch(List.of(
                 "kafkaAdmin", "kafkaTemplate", "kafkaProducerFactory", "kafkaConsumerFactory")::contains));
     }

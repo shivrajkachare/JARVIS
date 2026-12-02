@@ -77,6 +77,8 @@ Credential lookup precedes hashing and holds no application write lock. Completi
 
 Deployment requires V2 and explicit credential SELECT, INSERT and column-scoped UPDATE, bootstrap marker SELECT and INSERT, and EXECUTE on `identity.lock_account_creation()` for authorized writers. Account INSERT users need the function through the trigger. Grant no runtime credential or marker deletion. The V2 source was not applied. See the [acceptance additions](identity-postgres-acceptance.md#v2-credential-acceptance).
 
+The [OAuth persistence contract](identity-oauth-foundation.md#persistence-and-required-audit) extends the lock order to account, credential, then authorization code. A future migration and adapter must preserve V1 and V2 and provide atomic code state and audit writes. Phase 4.4 supplies the offline transaction interface.
+
 ## Outstanding live acceptance
 
 Use a separately authorized, disposable PostgreSQL 18 environment with resource headroom, a verified database name and host, TLS trust material, reviewed schema owner and scoped runtime, migration, audit and backup identities. Use synthetic accounts, catalog and audit fixtures. Keep the temporary laptop's existing PostgreSQL outside the test.
