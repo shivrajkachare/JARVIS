@@ -9,6 +9,7 @@ from dataclasses import dataclass
 import httpx
 from groq import APIConnectionError, APIError, APIStatusError, APITimeoutError, AsyncGroq
 
+from .prompts import context_cost, text_size
 from .provider import ProviderFailure, ProviderInput, ProviderOutput
 
 _ORIGIN = "https://api.groq.com"
@@ -101,13 +102,13 @@ class GroqProvider:
     async def generate(self, request: ProviderInput, authorize) -> ProviderOutput:
         settings = self._settings
         try:
-            encoded = request.text.encode("utf-8")
-        except (AttributeError, UnicodeError):
+            if tuple(message.role for message in request.messages) != ("system", "user"):
+                raise ValueError("Invalid prompt roles")
+            if (not 1 <= request.max_completion_tokens <= settings.max_completion_tokens
+                    or context_cost(request.messages, request.max_completion_tokens) > settings.context_budget):
+                raise ProviderFailure(422, "PROVIDER_CONTEXT_LIMIT")
+        except ValueError:
             raise ProviderFailure(422, "INVALID_PROVIDER_INPUT") from None
-        # A conservative byte-based bound for the supported byte-level tokenizers plus chat framing.
-        if (not request.text.strip() or "\0" in request.text
-                or len(encoded) + settings.max_completion_tokens + 256 > settings.context_budget):
-            raise ProviderFailure(422, "PROVIDER_CONTEXT_LIMIT")
         if any(logging.getLogger(name).isEnabledFor(logging.DEBUG)
                for name in ("groq", "groq._base_client", "httpx", "httpcore")):
             raise ProviderFailure(503, "INVALID_PROVIDER_CONFIGURATION")
@@ -116,7 +117,7 @@ class GroqProvider:
                 for attempt in range(2):
                     await authorize()
                     try:
-                        return await self._send(request.text)
+                        return await self._send(request)
                     except APIStatusError as failure:
                         if failure.status_code != 429:
                             raise ProviderFailure(503, "PROVIDER_UNAVAILABLE") from None
@@ -141,10 +142,11 @@ class GroqProvider:
             raise ProviderFailure(504, "PROVIDER_TIMEOUT") from None
         raise ProviderFailure(503, "PROVIDER_UNAVAILABLE")
 
-    async def _send(self, text: str) -> ProviderOutput:
+    async def _send(self, request: ProviderInput) -> ProviderOutput:
         response = await self._client.chat.completions.create(
-            model=self._settings.model, messages=[{"role": "user", "content": text}],
-            max_completion_tokens=self._settings.max_completion_tokens, stream=False, n=1,
+            model=self._settings.model,
+            messages=[{"role": message.role, "content": message.text} for message in request.messages],
+            max_completion_tokens=request.max_completion_tokens, stream=False, n=1,
             reasoning_effort="low", include_reasoning=False,
         )
         if response.model != self._settings.model or len(response.choices) != 1:
@@ -153,9 +155,9 @@ class GroqProvider:
         message = choice.message
         content = message.content
         if (choice.finish_reason != "stop" or message.role != "assistant" or message.tool_calls
-                or message.function_call or not isinstance(content, str) or not content.strip()
-                or "\0" in content or len(content.encode("utf-8")) > 16_384):
+                or message.function_call):
             raise ProviderFailure(503, "INVALID_PROVIDER_RESPONSE")
+        text_size(content)
         return ProviderOutput(content)
 
     @staticmethod

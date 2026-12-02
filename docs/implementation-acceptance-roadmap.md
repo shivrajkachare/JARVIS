@@ -108,8 +108,12 @@ Offline validation for 5.5–5.6 passed 35 Assistant tests, four delegation chec
 | --- | --- | --- |
 | 6.1 Python generation receiver | FastAPI contract, scoped RS256 and peer verification, atomic replay audit and execution reservation through the AI-owned PostgreSQL journal | Verify the ASGI peer adapter, trust and current context policy. Accept migrations, grants, concurrency, deletion, restore and reconciliation under the relevant REST, PG and SAFE cases. |
 | 6.2 AI provider abstraction and Groq | Approved single-turn provider contract, bounded Groq client and mocked transport | Authorize an isolated synthetic run after trust, durable state and provider privacy, model, quota and credential controls are accepted. Preserve Kafka and permanent-host gates. |
+| 6.3 Prompt and context | Separate JARVIS instructions from one authorized turn, with bounded UTF-8 trimming and validated text output | Verify disclosure and prompt behavior under the approved synthetic provider workload. |
+| 6.4 Execution reliability | Durable dispatch and completion fences, explicit reconciliation holds and deletion barrier with response purge | Accept V2, role separation, real lock/rollback behavior, authenticated deletion delivery and the protected connector before live generation. |
 
 The Python 3.12 offline run passed 29 AI Intelligence tests, four delegation checks and six foundation checks. The default runtime remains health-only. [Validation and live prerequisites](../python-services/ai-intelligence/README.md#phases-61-and-62)
+
+Phase 6.3–6.4 validation passed 34 AI Intelligence tests, 10 focused Assistant tests, four delegation checks and six foundation checks. The protected ASGI connector remains a live acceptance prerequisite. [Connector review and live steps](../python-services/ai-intelligence/README.md#phases-63-and-64)
 
 ## Maintainer decisions and risks
 

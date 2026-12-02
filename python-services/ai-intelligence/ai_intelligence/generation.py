@@ -17,7 +17,8 @@ from security_contracts.delegation import Grant
 from .app import problem
 from .generation_journal import Journal, State
 from .generation_security import GenerationSecurity
-from .provider import Provider, ProviderFailure, ProviderInput
+from .prompts import MAX_TEXT_BYTES, PromptSettings, text_size
+from .provider import Provider, ProviderFailure
 
 PATH = "/api/v1/generation-requests"
 MAX_BODY = 100_000
@@ -31,7 +32,7 @@ class GenerationMessage(BaseModel):
     conversationId: Identifier
     messageId: Identifier
     correlationId: Identifier
-    text: str = Field(min_length=1, max_length=16_384, repr=False)
+    text: str = Field(min_length=1, max_length=MAX_TEXT_BYTES, repr=False)
 
     @field_validator("schemaVersion", mode="before")
     @classmethod
@@ -43,8 +44,7 @@ class GenerationMessage(BaseModel):
     @field_validator("text")
     @classmethod
     def utf8_text(cls, value: str) -> str:
-        if not value.strip() or "\0" in value or len(value.encode("utf-8")) > 16_384:
-            raise ValueError("Invalid generation text")
+        text_size(value)
         return value
 
 
@@ -96,7 +96,8 @@ async def _read(request: Request) -> GenerationMessage:
 class GenerationReceiver:
     def __init__(self, *, security: GenerationSecurity, journal: Journal, provider: Provider,
                  policy: Callable[[Grant, GenerationMessage, str], Awaitable[bool]],
-                 fingerprint_key: bytes, concurrency: int = 2, timeout: float = 8):
+                 fingerprint_key: bytes, concurrency: int = 2, timeout: float = 8,
+                 prompts: PromptSettings = PromptSettings()):
         if (not all((security, journal, provider, callable(policy))) or len(fingerprint_key) < 32
                 or not 1 <= concurrency <= 8 or not 0 < timeout <= 10):
             raise ValueError("Invalid generation receiver configuration")
@@ -108,6 +109,7 @@ class GenerationReceiver:
         self._concurrency = concurrency
         self._timeout = timeout
         self._active = 0
+        self._prompts = prompts
 
     async def handle(self, request: Request) -> GenerationMessage:
         # One event loop per worker. Admission covers body streaming, security, storage and provider calls.
@@ -142,26 +144,55 @@ class GenerationReceiver:
             if time.time() >= grant.expires:
                 raise ProviderFailure(403, "GENERATION_DENIED")
 
+        async def check_return():
+            await check_policy("return")
+            if await self._journal.invalidated(turn.conversationId) or time.time() >= grant.expires:
+                raise ProviderFailure(403, "GENERATION_DENIED")
+
         await check_policy("receive")
+        prompt = self._prompts.prepare(turn.text)
         fingerprint = digest(self._fingerprint_key, b"generation:v1\0" + turn.text.encode("utf-8"), sha256)
         claim = str(uuid4())
         decision = await self._journal.reserve(grant, turn.messageId, turn.correlationId, fingerprint, claim)
         if decision.state is State.GRANT_REJECTED:
             raise ProviderFailure(401, "INVALID_DELEGATION")
-        if decision.state is State.CONFLICT:
-            raise ProviderFailure(409, "GENERATION_CONFLICT")
+        if decision.state in (State.CONFLICT, State.PENDING, State.HELD):
+            raise ProviderFailure(409, {
+                State.CONFLICT: "GENERATION_CONFLICT", State.PENDING: "GENERATION_PENDING",
+                State.HELD: "GENERATION_RECONCILIATION_REQUIRED",
+            }[decision.state])
+        if decision.state is State.INVALIDATED:
+            raise ProviderFailure(403, "GENERATION_DENIED")
         if decision.state is State.COMPLETED:
-            await check_policy("return")
+            await check_return()
             return self._response(turn, decision.text)
         if decision.state is not State.RESERVED:
             raise ProviderFailure(503, "GENERATION_UNAVAILABLE")
-        await check_policy("disclose")
-        response = await self._provider.generate(ProviderInput(turn.text), lambda: check_policy("disclose"))
-        result = self._response(turn, response.text)
-        await check_policy("return")
-        if not await self._journal.complete(grant, turn.messageId, claim, result.text):
-            raise ProviderFailure(503, "GENERATION_UNAVAILABLE")
-        await check_policy("return")
+        attempted = False
+
+        async def authorize_send():
+            nonlocal attempted
+            await check_policy("disclose")
+            if not await self._journal.begin_dispatch(grant, turn.messageId, claim):
+                raise ProviderFailure(403, "GENERATION_DENIED")
+            await check_policy("disclose")
+            if await self._journal.invalidated(turn.conversationId) or time.time() >= grant.expires:
+                raise ProviderFailure(403, "GENERATION_DENIED")
+            attempted = True
+
+        try:
+            response = await self._provider.generate(prompt, authorize_send)
+            if not attempted:
+                raise ProviderFailure(503, "GENERATION_UNAVAILABLE")
+            result = self._response(turn, response.text)
+            await check_return()
+            if not await self._journal.complete(grant, turn.messageId, claim, result.text):
+                raise ProviderFailure(503, "GENERATION_UNAVAILABLE")
+        except ProviderFailure:
+            # A timeout or cancellation can interrupt this write. The original claim still blocks re-dispatch.
+            await self._journal.hold(claim)
+            raise
+        await check_return()
         return result
 
     @staticmethod

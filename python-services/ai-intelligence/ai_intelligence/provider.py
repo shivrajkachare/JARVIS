@@ -1,11 +1,18 @@
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
-from typing import Protocol
+from typing import Literal, Protocol
+
+
+@dataclass(frozen=True)
+class PromptMessage:
+    role: Literal["system", "user"]
+    text: str = field(repr=False)
 
 
 @dataclass(frozen=True)
 class ProviderInput:
-    text: str = field(repr=False)
+    messages: tuple[PromptMessage, ...] = field(repr=False)
+    max_completion_tokens: int
 
 
 @dataclass(frozen=True)
