@@ -121,6 +121,8 @@ Phase 6.5 and connector preparation passed 47 AI Intelligence tests, four delega
 
 Phase 6.6 native acceptance verified a process-owned loopback listener, required client certificates, verified ASGI peer evidence, scoped RS256 delegation, replay handling, and graceful cleanup. Offline regressions passed 47 AI tests, 10 Assistant tests, four delegation checks and six foundation checks. Both combined preflight samples, 1,340 and 1,352 MiB available, were below 2,048 MiB, so the Java network run remains pending. [Native checkpoint evidence](../python-services/ai-intelligence/README.md#phase-66-native-mtls-checkpoint)
 
+The follow-up combined gate exited 9 at 1,506–1,511 MiB available and 87–2,142 pages input/s. The isolated lightweight HTTPS profile is proposed for review. The existing Kafka deletion contract now has an offline AI consumer and V3 audit and barrier migration source. The final fixture run passed 61 AI tests, four delegation checks and six foundation checks. Authenticated Kafka offsets, rebalances, PostgreSQL durability and restore still require live evidence. [Phase 6.6 follow-up](../python-services/ai-intelligence/README.md#phase-66-offline-kafka-and-lightweight-https-assessment)
+
 ## Maintainer decisions and risks
 
 1. Confirm scope for each subsequent implementation task and authorize runtime acceptance independently. The sequencing decision grants no deployment authority.

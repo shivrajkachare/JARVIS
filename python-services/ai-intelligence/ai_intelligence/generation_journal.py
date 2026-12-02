@@ -1,9 +1,12 @@
 from dataclasses import dataclass, field
 from enum import Enum, auto
+from hashlib import sha256
 from typing import Protocol
 from uuid import UUID
 
 from security_contracts.delegation import Grant
+
+from .conversation_deletions import Conflict, Deletion
 
 
 class State(Enum):
@@ -128,13 +131,44 @@ class PostgresJournal:
         async with self._connect() as connection, connection.transaction():
             if not await self._lock_conversation(connection, key):
                 return
+            await self._invalidate_locked(connection, key)
+
+    async def apply_deletion(self, event: Deletion, partition: int, offset: int) -> None:
+        """Atomically record the event receipt, its audit and the terminal conversation barrier."""
+        key, event_id = UUID(event.aggregateId), UUID(event.eventId)
+        revision = event.payload.sourceRevision
+        fingerprint = sha256(event.model_dump_json().encode("utf-8")).digest()
+        async with self._connect() as connection, connection.transaction():
+            cursor = await connection.execute("""
+                INSERT INTO ai_intelligence.generation_deletion_audit
+                    (event_id, conversation_id, source_revision, source_scope_id, correlation_id,
+                     broker_partition, broker_offset, fingerprint)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING
+                """, (event_id, key, revision, UUID(event.payload.sourceScopeId), UUID(event.correlationId),
+                      partition, offset, fingerprint))
+            if cursor.rowcount != 1:
+                cursor = await connection.execute("""
+                    SELECT fingerprint FROM ai_intelligence.generation_deletion_audit WHERE event_id = %s
+                    """, (event_id,))
+                if await cursor.fetchone() != (fingerprint,):
+                    raise Conflict()
+                return
+            if await self._lock_conversation(connection, key):
+                await self._invalidate_locked(connection, key)
             await connection.execute("""
-                UPDATE ai_intelligence.generation_conversation SET invalidated_at = statement_timestamp()
-                WHERE conversation_id = %s
-                """, (key,))
-            await connection.execute("""
-                DELETE FROM ai_intelligence.generation_execution WHERE conversation_id = %s
-                """, (key,))
+                UPDATE ai_intelligence.generation_conversation SET deletion_revision = %s
+                WHERE conversation_id = %s AND (deletion_revision IS NULL OR deletion_revision < %s)
+                """, (revision, key, revision))
+
+    @staticmethod
+    async def _invalidate_locked(connection, key: UUID) -> None:
+        await connection.execute("""
+            UPDATE ai_intelligence.generation_conversation SET invalidated_at = statement_timestamp()
+            WHERE conversation_id = %s
+            """, (key,))
+        await connection.execute("""
+            DELETE FROM ai_intelligence.generation_execution WHERE conversation_id = %s
+            """, (key,))
 
     async def abandon(self, execution_id: str, operator_id: str, evidence_id: str) -> bool:
         """Operator-only reconciliation using a separate connection role. It never releases a claim for retry."""
