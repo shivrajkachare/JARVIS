@@ -85,22 +85,39 @@ final class IdentityHttp {
                     parameter(request, "audience"));
             if (!binding.client().equals(input.client()) || !binding.allowedScopes().containsAll(input.scopes())
                     || !OAuthClients.validScopes(input.scopes())) return oauthError(400, "invalid_request");
-            var login = binding.login().approved(request, input);
-            var now = binding.clock().instant();
-            if (login == null || login.proof() == null || login.authenticatedAt() == null
-                    || login.authenticatedAt().isAfter(now) || !login.authenticatedAt().isAfter(now.minusSeconds(300))) {
-                return oauthError(403, "access_denied");
+            if (!binding.codes().accepts(input)) return oauthError(400, "invalid_request");
+            if (binding.login() instanceof BrowserLogin browser) {
+                return browser.challenge(request, input, request.getRequestURI());
             }
-            var proof = login.proof();
-            var principal = UsernamePasswordAuthenticationToken.authenticated(proof.account().toString(), null, Set.of());
-            var issued = binding.codes().issue(principal, proof.revision(), login.authenticatedAt(),
-                    binding.issuer().replaceFirst("/$", "") + "/oauth2/authorize", input.client(), input.redirect(),
-                    input.state(), input.scopes(), input.challenge(), input.method(), input.audience());
-            var redirect = UriComponentsBuilder.fromUriString(issued.getRedirectUri())
-                    .queryParam("code", issued.getAuthorizationCode().getTokenValue())
-                    .queryParam("state", issued.getState()).queryParam("iss", binding.issuer()).build().encode().toUri();
-            return headers(303).location(redirect).build();
+            return issue(input, binding.login().approved(request, input));
         });
+    }
+
+    @PostMapping(path = "/oauth2/authorize", consumes = FORM)
+    ResponseEntity<?> approve(HttpServletRequest request) {
+        return guarded(() -> {
+            requireForm(request, Set.of("csrf", "account", "password"));
+            if (!(binding.login() instanceof BrowserLogin browser)) return decision(false);
+            var login = browser.complete(request);
+            return login == null ? decision(false) : issue(login.authorization(), login.login());
+        });
+    }
+
+    private ResponseEntity<?> issue(Authorization input, ApprovedLogin login) {
+        var now = binding.clock().instant();
+        if (login == null || login.proof() == null || login.authenticatedAt() == null
+                || login.authenticatedAt().isAfter(now) || !login.authenticatedAt().isAfter(now.minusSeconds(300))) {
+            return oauthError(403, "access_denied");
+        }
+        var proof = login.proof();
+        var principal = UsernamePasswordAuthenticationToken.authenticated(proof.account().toString(), null, Set.of());
+        var issued = binding.codes().issue(principal, proof.revision(), login.authenticatedAt(),
+                binding.issuer().replaceFirst("/$", "") + "/oauth2/authorize", input.client(), input.redirect(),
+                input.state(), input.scopes(), input.challenge(), input.method(), input.audience());
+        var redirect = UriComponentsBuilder.fromUriString(issued.getRedirectUri())
+                .queryParam("code", issued.getAuthorizationCode().getTokenValue())
+                .queryParam("state", issued.getState()).queryParam("iss", binding.issuer()).build().encode().toUri();
+        return headers(303).location(redirect).build();
     }
 
     @PostMapping(path = "/oauth2/token", consumes = FORM)

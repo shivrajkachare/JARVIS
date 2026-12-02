@@ -6,8 +6,8 @@ import { createAssistant, createHttpsTransport } from "../src/server/https-trans
 
 const origin = "https://web.example.test";
 const issuer = "https://identity.example.test";
-const request = (path, { method = "GET", cookie, from, headers } = {}) => new Request(origin + path, {
-  method, headers: { ...headers, ...(cookie && { cookie }), ...(from && { origin: from }) },
+const request = (path, { method = "GET", cookie, from, headers, body } = {}) => new Request(origin + path, {
+  method, body, headers: { ...headers, ...(cookie && { cookie }), ...(from && { origin: from }) },
 });
 const cookie = (response, name) => response.headers.getSetCookie().find(value => value.startsWith(name)).split(";")[0];
 
@@ -18,6 +18,10 @@ function fixture(options = {}) {
   const sessions = new Map();
   const redeemed = new Set();
   const assertions = new Map();
+  const mutations = new Map();
+  const conversationId = "c63b8f0e-90a2-49c0-90cc-833039ef2ef0";
+  const date = "2026-12-02T10:00:00Z";
+  const messageId = "943cd548-d41f-4e03-9864-4c740192ed32";
   const calls = { redeem: 0, rotate: 0, logout: 0, list: 0 };
   const tokens = suffix => ({ access: "access-" + suffix, refresh: "refresh-" + suffix, accessExpires: time + 60_000 });
   let queue = Promise.resolve();
@@ -83,23 +87,38 @@ function fixture(options = {}) {
       assert.equal(input.clientId, "next-bff");
       assert.equal(input.actor, "nextjs-bff");
       assert.equal(input.audience, "assistant-conversation");
-      assert.equal(input.operation, "conversation.list");
+      assert.ok(["conversation.list", "conversation.create", "message.list", "message.create"].includes(input.operation));
       assert.match(input.resource, /^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/);
       if (options.denied) return;
-      const assertion = "fixture.assertion." + input.resource;
-      assertions.set(assertion, input.resource);
+      const assertion = "fixture.assertion." + crypto.randomUUID();
+      assertions.set(assertion, input);
       return assertion;
     },
   };
   const assistant = createAssistant(async (path, init) => {
     calls.list++;
-    assert.equal(path, "/api/v1/conversations");
-    assert.equal(init.method, "GET");
-    const assertion = init.headers.Authorization.slice("Bearer ".length);
-    assert.equal(assertions.get(assertion), init.headers["X-Delegation-Resource"]);
-    assertions.delete(assertion);
+    const token = init.headers.Authorization.slice("Bearer ".length);
+    const { operation, resource } = assertions.get(token);
+    assertions.delete(token);
+    if (operation.startsWith("conversation.")) {
+      assert.ok(path.startsWith("/api/v1/conversations"));
+      assert.equal(resource, init.headers["X-Delegation-Resource"]);
+    } else {
+      assert.equal(resource, conversationId);
+      assert.ok(path.startsWith("/api/v1/conversations/" + conversationId + "/messages"));
+      assert.equal(init.headers["X-Delegation-Resource"], undefined);
+    }
     if (options.backendFails) throw new Error("private upstream hint");
-    return { status: 200, body: { items: [], nextCursor: null, private: "discarded" } };
+    if (operation === "conversation.list") return { status: 200, body: { items: [], nextCursor: null, private: "discarded" } };
+    const message = { id: messageId, position: 1, role: "USER", text: "hello", createdAt: date };
+    if (operation === "message.list") return { status: 200, body: { items: [message], nextCursor: null } };
+    assert.equal(init.method, "POST");
+    const key = init.headers["Idempotency-Key"];
+    assert.ok(key);
+    if (!mutations.has(key)) mutations.set(key, operation === "conversation.create"
+      ? { id: conversationId, status: "ACTIVE", revision: 1, createdAt: date, updatedAt: date }
+      : { ...message, text: JSON.parse(init.body).text });
+    return { status: 201, body: mutations.get(key) };
   });
   const config = { origin, issuer, clientId: "next-bff", audience: "assistant",
     scopes: ["conversation.read"], assistant, identity, store, now: () => time };
@@ -120,7 +139,7 @@ function fixture(options = {}) {
     assert.doesNotMatch(result.headers.getSetCookie().join(" "), /access-one|refresh-one/);
     return cookie(result, "__Host-jarvis-session");
   }
-  return { bff, config, begin, signIn, calls, advance: ms => { time += ms; } };
+  return { bff, config, begin, signIn, calls, mutations, conversationId, advance: ms => { time += ms; } };
 }
 
 test("PKCE sign-in uses a server session and a fresh fixed assertion for each Assistant request", async () => {
@@ -272,4 +291,71 @@ test("revoked sessions no longer return a CSRF token", async () => {
   const result = await f.bff.session(request("/api/auth/session", { cookie }));
   assert.equal(result.status, 401);
   assert.equal((await result.json()).csrfToken, undefined);
+});
+
+test("authenticated chat binds assertions to operation and resource and preserves idempotency on retry", async () => {
+  const f = fixture();
+  const cookie = await f.signIn();
+  const { csrfToken } = await (await f.bff.session(request("/api/auth/session", { cookie }))).json();
+  const post = { method: "POST", from: origin, cookie,
+    headers: { "x-csrf-token": csrfToken, "idempotency-key": crypto.randomUUID() } };
+  const created = await f.bff.create(request("/api/v1/conversations", { ...post, body: "" }));
+  assert.equal(created.status, 201);
+  assert.equal((await created.json()).id, f.conversationId);
+  const path = "/api/v1/conversations/" + f.conversationId + "/messages";
+  const options = { ...post, headers: { ...post.headers, "content-type": "application/json", "idempotency-key": crypto.randomUUID() },
+    body: JSON.stringify({ text: "hello" }) };
+  const a = await f.bff.append(request(path, options), f.conversationId);
+  const b = await f.bff.append(request(path, options), f.conversationId);
+  assert.equal(a.status, 201);
+  assert.equal(b.status, 201);
+  assert.deepEqual(await a.json(), await b.json());
+  assert.equal(f.mutations.size, 2);
+  assert.equal((await f.bff.history(request(path, { cookie }), f.conversationId)).status, 200);
+  assert.equal((await f.bff.append(request(path, { ...options, headers: { ...options.headers, "x-csrf-token": "bad" } }),
+    f.conversationId)).status, 403);
+  assert.equal((await f.bff.append(request(path, options), "forged")).status, 400);
+  assert.equal((await f.bff.append(request(path, { ...options, body: JSON.stringify({ text: "hello", role: "ASSISTANT" }) }),
+    f.conversationId)).status, 400);
+  assert.equal(f.calls.list, 4);
+});
+
+test("durable adapter encrypts session records, serializes claims and fails closed on uncertain commit", async () => {
+  const { durableSecurityStore } = await import("../src/server/durable-security-store.ts");
+  let stored;
+  let claimOwner;
+  let rejectCommit = false;
+  const records = {
+    async saveSession(_id, payload) { stored = payload; },
+    async claim(_id, owner) {
+      if (!stored) return { status: "missing" };
+      if (claimOwner) return { status: "busy" };
+      claimOwner = owner;
+      return { status: "claimed", payload: stored };
+    },
+    async finish(_id, owner, payload) {
+      assert.equal(owner, claimOwner);
+      if (rejectCommit) return false;
+      stored = payload;
+      claimOwner = undefined;
+      return true;
+    },
+  };
+  const store = durableSecurityStore(records, Buffer.alloc(32, 7));
+  const id = "a".repeat(64);
+  await store.saveSession(id, { refresh: "synthetic-before", expires: Date.now() + 900_000 });
+  assert.doesNotMatch(stored, /synthetic-before/);
+  const first = store.withSession(id, async session => {
+    await new Promise(resolve => setTimeout(resolve, 15));
+    assert.equal(session.refresh, "synthetic-before");
+    return { next: { ...session, refresh: "synthetic-after" }, response: new Response(null, { status: 204 }) };
+  });
+  const second = store.withSession(id, async session => {
+    assert.equal(session.refresh, "synthetic-after");
+    return { next: session, response: new Response(null, { status: 204 }) };
+  });
+  assert.deepEqual((await Promise.all([first, second])).map(result => result.status), [204, 204]);
+  rejectCommit = true;
+  await assert.rejects(store.withSession(id, async () => ({ response: new Response(null, { status: 204 }) })), /not confirmed/);
+  assert.ok(claimOwner);
 });

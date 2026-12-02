@@ -1,6 +1,5 @@
 import { bff } from "@/server/bff-runtime";
-import { unavailable } from "@/server/bff";
 
 export const dynamic = "force-dynamic";
-export const GET = bff.list;
-export const POST = unavailable;
+export const GET = (request: Request) => bff.list(request);
+export const POST = (request: Request) => bff.create(request);

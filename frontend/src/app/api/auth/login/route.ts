@@ -1,4 +1,4 @@
 import { bff } from "@/server/bff-runtime";
 
 export const dynamic = "force-dynamic";
-export const POST = bff.login;
+export const POST = (request: Request) => bff.login(request);

@@ -6,7 +6,7 @@ type Trust = { ca: string; cert: string; key: string };
 type Call = { method: "GET" | "POST"; headers?: Record<string, string>; body?: string };
 
 const maxResponse = 256 * 1024;
-const maxRequest = 16 * 1024;
+const maxRequest = 100_000;
 const timeoutMs = 3000;
 
 export function createHttpsTransport(origin: string, trust: Trust) {
@@ -77,32 +77,69 @@ export function createHttpsTransport(origin: string, trust: Trust) {
   };
 }
 
+const basePath = "/api/v1/conversations";
+function object(value: unknown): Record<string, unknown> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Invalid Assistant response.");
+  return value as Record<string, unknown>;
+}
+
+function identifier(value: unknown): string {
+  if (typeof value !== "string" || !/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(value)) {
+    throw new Error("Invalid Assistant identifier.");
+  }
+  return value;
+}
+function instant(value: unknown): string {
+  if (typeof value !== "string" || value.length > 40 || !Number.isFinite(Date.parse(value))) throw new Error("Invalid Assistant date.");
+  return value;
+}
+function counter(value: unknown): number {
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 1) throw new Error("Invalid Assistant counter.");
+  return value;
+}
+function conversation(value: unknown) {
+  const row = object(value);
+  if (row.status !== "ACTIVE" && row.status !== "ARCHIVED") throw new Error("Invalid Assistant conversation.");
+  return { id: identifier(row.id), status: row.status, revision: counter(row.revision),
+    createdAt: instant(row.createdAt), updatedAt: instant(row.updatedAt) };
+}
+function message(value: unknown) {
+  const row = object(value);
+  if ((row.role !== "USER" && row.role !== "ASSISTANT") || typeof row.text !== "string" || Buffer.byteLength(row.text) > 16384) {
+    throw new Error("Invalid Assistant message.");
+  }
+  return { id: identifier(row.id), position: counter(row.position), role: row.role, text: row.text, createdAt: instant(row.createdAt) };
+}
+function page(body: unknown, read: (value: unknown) => unknown) {
+  const { items, nextCursor } = object(body);
+  if (!Array.isArray(items) || items.length > 100 || (nextCursor !== null
+      && (typeof nextCursor !== "string" || !/^[\w.-]{1,120}$/.test(nextCursor)))) throw new Error("Invalid Assistant page.");
+  return { items: items.map(read), nextCursor };
+}
+
 export function createAssistant(send: ReturnType<typeof createHttpsTransport>): Assistant {
   return {
-    async list({ assertion, resource }) {
-      if (!/^[\w-]+\.[\w-]+\.[\w-]+$/.test(assertion) || assertion.length > 8192) {
+    async execute({ operation, assertion, resource, idempotencyKey, text, cursor }) {
+      if (!/^[\w-]+\.[\w-]+\.[\w-]+$/.test(assertion) || assertion.length > 4096) {
         throw new Error("Invalid caller assertion.");
       }
-      const { status, body } = await send("/api/v1/conversations", {
-        method: "GET",
-        headers: { Authorization: "Bearer " + assertion, "X-Delegation-Resource": resource, Accept: "application/json" },
+      const collection = operation.startsWith("conversation.");
+      const path = collection ? basePath : basePath + "/" + identifier(resource) + "/messages";
+      const headers: Record<string, string> = { Authorization: "Bearer " + assertion, Accept: "application/json" };
+      if (collection) headers["X-Delegation-Resource"] = resource;
+      if (idempotencyKey !== undefined) headers["Idempotency-Key"] = idempotencyKey;
+      if (text !== undefined) headers["Content-Type"] = "application/json";
+      const method = operation.endsWith(".create") ? "POST" : "GET";
+      const { status, body } = await send(path + (operation === "message.list" ? "?limit=10" + (cursor ? "&cursor=" + encodeURIComponent(cursor) : "") : cursor ? "?cursor=" + encodeURIComponent(cursor) : ""), {
+        method, headers, body: text === undefined ? undefined : JSON.stringify({ text }),
       });
-      if (status === 401 || status === 403) return status;
-      if (status !== 200 || !body || typeof body !== "object") throw new Error("Invalid Assistant response.");
-      const { items, nextCursor } = body as Record<string, unknown>;
-      if (!Array.isArray(items) || (nextCursor !== null && typeof nextCursor !== "string")) {
-        throw new Error("Invalid Assistant page.");
+      if (status !== (method === "GET" ? 200 : 201)) return { status: status >= 200 && status < 300 ? 503 : status };
+      const read = collection ? conversation : message;
+      const validated = method === "GET" ? page(body, read) : read(body);
+      if (operation === "message.create" && (!("role" in validated) || validated.role !== "USER")) {
+        throw new Error("Invalid submitted message.");
       }
-      return {
-        items: items.map(({ id, status, revision, createdAt, updatedAt }) => {
-          if (typeof id !== "string" || (status !== "ACTIVE" && status !== "ARCHIVED")
-              || !Number.isSafeInteger(revision) || typeof createdAt !== "string" || typeof updatedAt !== "string") {
-            throw new Error("Invalid Assistant conversation.");
-          }
-          return { id, status, revision, createdAt, updatedAt };
-        }),
-        nextCursor,
-      };
+      return { status, body: validated };
     },
   };
 }

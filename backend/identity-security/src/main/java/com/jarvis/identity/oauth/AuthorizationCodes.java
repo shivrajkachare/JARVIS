@@ -88,6 +88,14 @@ final class AuthorizationCodes {
         settings = AuthorizationServerSettings.builder().issuer(tokens.issuer()).build();
     }
 
+    boolean accepts(IdentityHttp.Authorization request) {
+        var client = clients.repository().findByClientId(request.client());
+        return client != null && client.getRedirectUris().contains(request.redirect())
+                && tokens.audience().equals(request.audience()) && client.getScopes().containsAll(request.scopes())
+                && request.state().matches("[A-Za-z0-9_-]{32,256}") && "S256".equals(request.method())
+                && request.challenge().matches("[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]");
+    }
+
     OAuth2AuthorizationCodeRequestAuthenticationToken issue(Authentication principal, long revision, Instant authenticated,
             String authorizationUri, String clientId, String redirect, String state, Set<String> scopes,
             String challenge, String method, String audience) {

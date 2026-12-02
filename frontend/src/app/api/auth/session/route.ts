@@ -1,4 +1,4 @@
 import { bff } from "@/server/bff-runtime";
 
 export const dynamic = "force-dynamic";
-export const GET = bff.session;
+export const GET = (request: Request) => bff.session(request);
