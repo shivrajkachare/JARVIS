@@ -191,7 +191,7 @@ class CredentialPolicyTest {
         }
 
         @Override
-        public boolean complete(UUID account, long expectedRevision, Optional<String> replacementVerifier) {
+        public boolean complete(UUID account, long expectedRevision, Optional<String> replacementVerifier, UUID requestId) {
             completed++;
             revision = expectedRevision;
             replacement = replacementVerifier;

@@ -67,6 +67,16 @@ py -3.12 -B scripts/tests/test_foundation_contracts.py
 
 Surefire passed all 25 tests with zero failures, errors or skips. Five new tests simulate transaction orchestration, stale actor state, duplicate requests and audit rejection. Three new tests use synthetic JDBC rows or update counts for mapping and write-conflict handling. The seven foundation, eight domain and two settings tests passed. The six offline foundation checks passed, exit 0. The final rerun after the tooling dependency change passed both suites with the same totals. A static PowerShell check verified the V1 table set, key constraint markers, absence of destructive or provisioning operations, and the unbound profile. The test JVMs exited and their listeners on ports 55190 and 55258 closed. PostgreSQL connectivity, migration execution, constraint enforcement, concurrency, rollback and durability remain unverified.
 
+## Credential persistence
+
+Phase 4.3 adds V2. V1 is preserved. `identity.password_credential` holds one row per account with a local account FK, a bounded Argon2id encoding, nonnegative revision and UTC update timestamp. Existing accounts have no credential row by default. V2 extends the existing audit action check with `AUTHENTICATION_SUCCEEDED` and requires matching actor and subject for that action.
+
+`identity.account_bootstrap` holds a single durable consumed marker. Its historical account reference survives any future authorized account deletion. V2 uses an advisory transaction lock shared by the bootstrap decision and a before-insert statement trigger on accounts. The trigger includes the Phase 4.2 account-only insert path. The Phase 4.3 adapter explicitly takes the same lock before rechecking operator authority, then writes the pending account, verifier, optional marker and audit together.
+
+Credential lookup precedes hashing and holds no application write lock. Completion uses read committed, account-first row locking and a revision-guarded update. The same transaction appends required success audit even when the verifier needs no rehash. Store errors escape the transaction and are converted to generic failures without attached SQL details. Ambiguous outcomes require investigation before retry. Runtime wiring must keep JDBC bind and server parameter/error-detail capture off for verifier operations.
+
+Deployment requires V2 and explicit credential SELECT, INSERT and column-scoped UPDATE, bootstrap marker SELECT and INSERT, and EXECUTE on `identity.lock_account_creation()` for authorized writers. Account INSERT users need the function through the trigger. Grant no runtime credential or marker deletion. The V2 source was not applied. See the [acceptance additions](identity-postgres-acceptance.md#v2-credential-acceptance).
+
 ## Outstanding live acceptance
 
 Use a separately authorized, disposable PostgreSQL 18 environment with resource headroom, a verified database name and host, TLS trust material, reviewed schema owner and scoped runtime, migration, audit and backup identities. Use synthetic accounts, catalog and audit fixtures. Keep the temporary laptop's existing PostgreSQL outside the test.

@@ -1,6 +1,6 @@
 # Phase 4.3 offline Identity credential foundation
 
-This slice implements offline password and operator decision logic. The Identity service still exposes only its existing health endpoints. No credential store, login route, session issuer, account bootstrap or recovery executor is wired.
+This slice implements offline password and operator policy and an unbound Identity JDBC credential adapter. The Identity service still exposes only its existing health endpoints. The credential adapter, login, bootstrap and recovery are unwired.
 
 ## Passwords and authentication
 
@@ -15,6 +15,14 @@ This slice implements offline password and operator decision logic. The Identity
 Provisioning reuses the Phase 4.1 pending, role-free account rule and requires a verified operator decision. Bootstrap additionally requires authoritative evidence that the account population is empty and the one-time marker is unused. The future executor must serialize the bootstrap marker, emptiness check, creation and audit. These internal inputs must derive from trusted state.
 
 Recovery planning requires a currently active account, a separately verified operator, and verified proof bound to that exact subject. The plan requires invalidating affected sessions. A future executor must atomically recheck the subject, replace the verifier, invalidate sessions and write required audit. The slice introduces no reactivation, self-service recovery, credentials, roles or database changes. See the [security design](security-and-configuration.md) and [acceptance roadmap](implementation-acceptance-roadmap.md).
+
+## Credential persistence and operator execution
+
+The authentication boundary verifies and optionally rehashes before calling the JDBC completion transaction. The adapter locks account then credential, checks active state and the expected revision, and rejects unsupported stored verifiers or lower-cost replacements. The update is revision-guarded. Required success audit commits in the same transaction. Rehash changes the stored verifier for the same password. No session is issued.
+
+Unbound provisioning requires the same independently verified operator before hashing and again after acquiring the account-creation lock. The verifier must be bound to trusted current operator context and avoid remote I/O while holding the lock. Account, credential and required audit share a transaction. Bootstrap additionally checks that no account exists and commits the durable one-time marker. See [credential persistence](identity-persistence.md#credential-persistence).
+
+Password changes and recovery require current account-bound password proof or a verified recovery plan and the availability of atomic session invalidation. The decision logic rejects unavailable session invalidation. Actual replacement with a different password and recovery execution remain disabled until the later session store can atomically recheck state and revision, replace the verifier, revoke sessions and write required audit.
 
 ## Validation
 
@@ -39,3 +47,15 @@ py -3.12 -B scripts/tests/test_foundation_contracts.py
 ```
 
 The explicit PostgreSQL harness command exited 1 at the expected opt-in assertion before connection setup. The six Python contract checks exited 0. The tests use synthetic passwords, fake credential completion and controlled timing fixtures. Actual actor verification, persistence, audit, recovery, timing equivalence and permanent-laptop performance remain pending.
+
+Stage A synchronized the reviewed offline policy and PostgreSQL harness at `a1bff1f4db1c8828222b883efeb18baad23bf709`. Stage B used the same cached dependencies, without version changes. Before the offline run, the revised resource assessment measured the following on the temporary laptop on 2 December 2026.
+
+| Local time | Available MiB | Pages input/s | Commit |
+| --- | ---: | ---: | ---: |
+| 13:29:00 | 1,585.04 | 0 | 68% |
+| 13:29:06 | 1,528.51 | 0 | 68% |
+| 13:29:11 | 1,529.62 | 0 | 68% |
+
+The same Identity Maven `test` command ran with `-o`, using 192 MiB JVM maxima and a 60-second Surefire timeout. Java 21 compiled 15 production and eight test sources. Surefire passed all 41 tests, including eight new JDBC mapping and transaction simulation tests, with zero failures, errors or skips. Maven exited 0. The sequential six Python contract checks exited 0. The V1 PostgreSQL harness remained unmodified and excluded from ordinary test selection. No live PostgreSQL or Flyway run occurred.
+
+Phase 4.3 offline review is complete within this scope. Review reused the recorded 41 Identity tests and six contract checks without changes to executable inputs or dependencies. Recovery and password replacement have policy checks only, with no executor, session-invalidation implementation or route. Production operator verification, failed-attempt audit, end-to-end timing, live PostgreSQL acceptance and session-invalidation acceptance remain open.

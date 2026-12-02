@@ -136,7 +136,7 @@ Phase 4.2 offline implementation and final review are complete for Identity JDBC
 
 The Identity-only PostgreSQL acceptance harness compiled and rejected explicit selection with opt-in disabled before database access. Broad inherited workspace access and the current PowerShell script policy still block live provisioning. A reviewed private location, permitted execution context and the strict live resource gate are required. See [isolated Identity PostgreSQL acceptance](docs/identity-postgres-acceptance.md).
 
-Phase 4.3 offline credential and operator policy passed final review. The executable inputs were unchanged and the review reused 33 passing Identity tests and six foundation contract checks. Production credential storage, audited bootstrap and recovery, authentication endpoints, and live acceptance remain open. Phase 4.4 has not started. See [Identity credential foundation](docs/identity-credential-foundation.md).
+Phase 4.3 offline review is complete for the unbound JDBC credential adapter, audited pending-account provisioning, durable one-time bootstrap design and V2 migration source. The prior 41 offline Identity tests and six foundation contract checks cover this source baseline. Live V1-to-V2 migration, grants, PostgreSQL locking and audit durability remain unverified. Production operator verification, credential wiring, failed-attempt audit, recovery and password replacement with atomic session invalidation, end-to-end timing and authentication endpoint acceptance remain open. Phase 4.4 has not started. See [Identity credential foundation](docs/identity-credential-foundation.md).
 
 Track these confirmed open activities regardless of milestone numbering:
 

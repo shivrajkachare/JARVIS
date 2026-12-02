@@ -11,8 +11,23 @@ import com.jarvis.identity.domain.IdentityAccount;
 final class ControlledAccounts {
     enum BootstrapState { EMPTY_AND_UNUSED, UNAVAILABLE_OR_USED }
     enum RecoveryProof { VERIFIED_FOR_SUBJECT, UNVERIFIED }
+    enum SessionInvalidation { ATOMICALLY_AVAILABLE, UNAVAILABLE }
 
-    record RecoveryPlan(UUID accountId, boolean revokeAllSessions) {}
+    static final class RecoveryPlan {
+        private final UUID accountId;
+
+        private RecoveryPlan(UUID accountId) {
+            this.accountId = accountId;
+        }
+
+        UUID accountId() {
+            return accountId;
+        }
+
+        boolean revokeAllSessions() {
+            return true;
+        }
+    }
 
     private ControlledAccounts() {}
 
@@ -42,6 +57,22 @@ final class ControlledAccounts {
                 || !Objects.equals(subject.id(), verifiedSubject)) {
             throw new IllegalStateException("Controlled recovery is unavailable");
         }
-        return new RecoveryPlan(subject.id(), true);
+        return new RecoveryPlan(subject.id());
+    }
+
+    /**
+     * A password change requires fresh proof of the current password for this account.
+     * An audited recovery may supply its separately verified plan instead.
+     * Neither can execute until the trusted session store can revoke atomically.
+     */
+    static UUID authorizeReplacement(IdentityAccount account, UUID verifiedPasswordSubject,
+                                     RecoveryPlan recovery, SessionInvalidation invalidation) {
+        if (account == null || account.status() != IdentityAccount.Status.ACTIVE
+                || invalidation != SessionInvalidation.ATOMICALLY_AVAILABLE
+                || !(account.id().equals(verifiedPasswordSubject)
+                || (recovery != null && account.id().equals(recovery.accountId())))) {
+            throw new IllegalStateException("Credential replacement is unavailable");
+        }
+        return account.id();
     }
 }

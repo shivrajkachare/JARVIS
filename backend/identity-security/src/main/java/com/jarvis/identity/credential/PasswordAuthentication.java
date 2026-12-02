@@ -7,7 +7,7 @@ import java.util.concurrent.Semaphore;
 
 import com.jarvis.identity.domain.IdentityAccount.Status;
 
-/** Offline application boundary. No HTTP endpoint, Spring bean, session or JDBC credential adapter. */
+/** Unbound application boundary. No HTTP endpoint, Spring bean or session issuer. */
 final class PasswordAuthentication {
     interface Credentials {
         Optional<Credential> lookup(UUID accountId);
@@ -16,7 +16,7 @@ final class PasswordAuthentication {
          * Atomically recheck active status and the expected credential revision, then apply
          * any replacement and required success audit. Return false for a conflict.
          */
-        boolean complete(UUID accountId, long expectedRevision, Optional<String> replacementVerifier);
+        boolean complete(UUID accountId, long expectedRevision, Optional<String> replacementVerifier, UUID requestId);
     }
 
     record Credential(Status status, long revision, String verifier) {
@@ -56,6 +56,10 @@ final class PasswordAuthentication {
      * the source key must come from trusted ingress, independent of caller-chosen headers.
      */
     Optional<UUID> verify(UUID account, UUID source, char[] password) {
+        return verify(account, source, password, null);
+    }
+
+    Optional<UUID> verify(UUID account, UUID source, char[] password, UUID requestId) {
         try {
             if (!PasswordHashing.validInput(password) || !throttle.admit(account, source) || !work.tryAcquire()) {
                 return Optional.empty();
@@ -69,7 +73,7 @@ final class PasswordAuthentication {
                 }
                 Optional<String> replacement = hashing.shouldRehash(record.verifier())
                         ? Optional.of(hashing.encode(password)) : Optional.empty();
-                return credentials.complete(account, record.revision(), replacement)
+                return credentials.complete(account, record.revision(), replacement, requestId)
                         ? Optional.of(account) : Optional.empty();
             } finally {
                 work.release();

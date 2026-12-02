@@ -65,6 +65,13 @@ final class PasswordHashing {
                 && !old.equals(settings);
     }
 
+    static boolean isUpgrade(String previous, String replacement) {
+        Settings old = parameters(previous);
+        Settings next = parameters(replacement);
+        return old != null && next != null && next.memoryKiB() >= old.memoryKiB()
+                && next.iterations() >= old.iterations() && !next.equals(old);
+    }
+
     private static Settings parameters(String verifier) {
         if (verifier == null || verifier.length() > 110) {
             return null;
