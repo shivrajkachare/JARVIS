@@ -36,8 +36,8 @@ final class ConversationController {
 
     @FunctionalInterface
     interface VerifiedCaller {
-        // Resolve authority from authenticated security context only. Null means unauthenticated.
-        Actor resolve(HttpServletRequest request);
+        // Resolve a one-use, route/resource-scoped assertion with connector-verified peer evidence.
+        Actor resolve(HttpServletRequest request, String operation, UUID resource);
     }
 
     record ConversationView(UUID id, Status status, long revision, Instant createdAt, Instant updatedAt) {
@@ -65,7 +65,7 @@ final class ConversationController {
 
     @PostMapping
     ResponseEntity<?> create(HttpServletRequest request) {
-        return handle(request, call -> {
+        return handle(request, "conversation.create", ConversationController::delegationResource, call -> {
             noBody(request);
             var row = conversations.create(call.actor(), key(request));
             return ResponseEntity.created(URI.create(BASE + "/" + row.id()))
@@ -75,7 +75,7 @@ final class ConversationController {
 
     @GetMapping("/{id}")
     ResponseEntity<?> get(HttpServletRequest request, @PathVariable("id") String id) {
-        return handle(request, call -> {
+        return handle(request, "conversation.read", ignored -> uuid(id), call -> {
             var row = conversations.get(call.actor(), uuid(id));
             return ResponseEntity.ok().eTag(etag(row.revision())).body(new ConversationView(row));
         });
@@ -83,7 +83,7 @@ final class ConversationController {
 
     @GetMapping
     ResponseEntity<?> list(HttpServletRequest request) {
-        return handle(request, call -> {
+        return handle(request, "conversation.list", ConversationController::delegationResource, call -> {
             int limit = limit(request);
             String scope = call.scope("list");
             String cursor = cursor(request, scope);
@@ -96,7 +96,7 @@ final class ConversationController {
 
     @DeleteMapping("/{id}")
     ResponseEntity<?> delete(HttpServletRequest request, @PathVariable("id") String id) {
-        return handle(request, call -> {
+        return handle(request, "conversation.delete", ignored -> uuid(id), call -> {
             noBody(request);
             String match = header(request, "If-Match");
             if (match == null) {
@@ -113,7 +113,7 @@ final class ConversationController {
 
     @PostMapping("/{id}/messages")
     ResponseEntity<?> append(HttpServletRequest request, @PathVariable("id") String id) {
-        return handle(request, call -> {
+        return handle(request, "message.create", ignored -> uuid(id), call -> {
             var row = conversations.append(call.actor(), uuid(id), Role.USER, text(request), key(request));
             return ResponseEntity.created(URI.create(BASE + "/" + row.conversation() + "/messages/" + row.position()))
                     .body(new MessageView(row));
@@ -123,7 +123,7 @@ final class ConversationController {
     @GetMapping("/{id}/messages/{position}")
     ResponseEntity<?> message(HttpServletRequest request, @PathVariable("id") String id,
                               @PathVariable("position") String position) {
-        return handle(request, call -> {
+        return handle(request, "message.read", ignored -> uuid(id), call -> {
             if (!position.matches("[1-9][0-9]{0,15}")) {
                 throw new HttpFailure(400, "INVALID_IDENTIFIER");
             }
@@ -134,7 +134,7 @@ final class ConversationController {
 
     @GetMapping("/{id}/messages")
     ResponseEntity<?> history(HttpServletRequest request, @PathVariable("id") String id) {
-        return handle(request, call -> {
+        return handle(request, "message.list", ignored -> uuid(id), call -> {
             UUID target = uuid(id);
             String scope = call.scope("history/" + target);
             String cursor = cursor(request, scope);
@@ -154,7 +154,9 @@ final class ConversationController {
         String scope(String operation) { return actor.subject() + "/" + actor.caller() + "/" + operation; }
     }
 
-    private ResponseEntity<?> handle(HttpServletRequest request, Function<Call, ResponseEntity<?>> handler) {
+    private ResponseEntity<?> handle(HttpServletRequest request, String operation,
+                                     Function<HttpServletRequest, UUID> resource,
+                                     Function<Call, ResponseEntity<?>> handler) {
         String requestId = UUID.randomUUID().toString();
         UUID correlation = UUID.randomUUID();
         ResponseEntity<?> result;
@@ -163,7 +165,7 @@ final class ConversationController {
             if (proposed.size() == 1 && isUuid(proposed.getFirst())) {
                 correlation = UUID.fromString(proposed.getFirst());
             }
-            var actor = callers.resolve(request);
+            var actor = callers.resolve(request, operation, resource.apply(request));
             if (actor == null) {
                 throw new HttpFailure(401, "AUTHENTICATION_REQUIRED");
             }
@@ -215,6 +217,15 @@ final class ConversationController {
             throw new HttpFailure(400, "IDEMPOTENCY_KEY_REQUIRED");
         }
         return value;
+    }
+
+    /** Collection operations use a BFF-generated per-request UUID, bound into the signed assertion. */
+    private static UUID delegationResource(HttpServletRequest request) {
+        String value = header(request, "X-Delegation-Resource");
+        if (value == null || !isUuid(value) || UUID.fromString(value).version() != 4) {
+            throw new HttpFailure(400, "INVALID_DELEGATION_RESOURCE");
+        }
+        return UUID.fromString(value);
     }
 
     private static String etag(long revision) { return "\"" + revision + "\""; }

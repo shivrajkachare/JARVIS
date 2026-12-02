@@ -11,7 +11,7 @@
       "post": {
         "operationId": "createConversation",
         "description": "Requires conversation creation.",
-        "parameters": [{"$ref":"#/components/parameters/Key"}],
+        "parameters": [{"$ref":"#/components/parameters/DelegationResource"},{"$ref":"#/components/parameters/Key"}],
         "responses": {
           "201": {
             "description": "Created or replayed",
@@ -37,7 +37,7 @@
       "get": {
         "operationId": "listConversations",
         "description": "Requires conversation listing.",
-        "parameters": [{"$ref":"#/components/parameters/Limit"},{"$ref":"#/components/parameters/Cursor"}],
+        "parameters": [{"$ref":"#/components/parameters/DelegationResource"},{"$ref":"#/components/parameters/Limit"},{"$ref":"#/components/parameters/Cursor"}],
         "responses": {
           "200": {
             "description": "Owner-scoped page",
@@ -227,10 +227,17 @@
       "verifiedCaller": {
         "type": "http",
         "scheme": "bearer",
-        "description": "Verified BFF and delegated user context. Production trust is gated."
+        "description": "One-use Identity RS256 assertion bound to the verified BFF TLS peer, exact operation and resource. Production trust is gated."
       }
     },
     "parameters": {
+      "DelegationResource": {
+        "name": "X-Delegation-Resource",
+        "in": "header",
+        "required": true,
+        "description": "BFF-generated UUIDv4 request resource for collection create/list; it has no authority without a matching Identity assertion.",
+        "schema": {"type":"string","format":"uuid","pattern":"^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+      },
       "Id": {"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}},
       "Limit": {"name":"limit","in":"query","schema":{"type":"integer","minimum":1,"maximum":100,"default":25}},
       "Cursor": {"name":"cursor","in":"query","schema":{"type":"string","maxLength":120}},

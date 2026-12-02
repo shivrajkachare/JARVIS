@@ -72,9 +72,10 @@ class ConversationWorkflowTest {
     @BeforeEach
     void createConversationThroughVerifiedIngress() throws Exception {
         mvc = MockMvcBuilders.standaloneSetup(new ConversationController(conversations,
-                request -> request.getUserPrincipal() instanceof Verified caller ? caller.actor() : null,
+                (request, operation, resource) -> request.getUserPrincipal() instanceof Verified caller ? caller.actor() : null,
                 new PageTokens(KeyGenerator.getInstance("AES").generateKey()))).build();
-        location = mvc.perform(post(BASE).principal(owner).header("Idempotency-Key", "workflow-create-request"))
+        location = mvc.perform(post(BASE).principal(owner).header("X-Delegation-Resource", UUID.randomUUID())
+                .header("Idempotency-Key", "workflow-create-request"))
                 .andExpect(status().isCreated()).andReturn().getResponse().getHeader("Location");
     }
 

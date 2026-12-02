@@ -37,7 +37,7 @@ class ConversationControllerTest {
             }
             return allowed && action != Conversations.Action.APPEND_ASSISTANT;
         }, Clock.systemUTC());
-        mvc = MockMvcBuilders.standaloneSetup(new ConversationController(service, request ->
+        mvc = MockMvcBuilders.standaloneSetup(new ConversationController(service, (request, operation, resource) ->
                 request.getUserPrincipal() instanceof Fixture fixture
                         ? new Conversations.Actor(fixture.subject(), "nextjs-bff") : null,
                 new PageTokens(KeyGenerator.getInstance("AES").generateKey()))).build();
@@ -45,7 +45,8 @@ class ConversationControllerTest {
 
     @Test
     void authenticatesFromFixtureAndConcealsForeignAndDeletedResources() throws Exception {
-        mvc.perform(post(BASE).header("X-User-Id", owner.getName()).header("Idempotency-Key", KEY))
+        mvc.perform(post(BASE).header("X-User-Id", owner.getName()).header("X-Delegation-Resource", UUID.randomUUID())
+                        .header("Idempotency-Key", KEY))
                 .andExpect(status().isUnauthorized()).andExpect(result -> assertEquals("Bearer", result.getResponse().getHeader("WWW-Authenticate")));
         String location = create(KEY);
         assertEquals(location, create(KEY));
@@ -71,11 +72,14 @@ class ConversationControllerTest {
     void boundsAndScopesPaginationAndKeepsMessageSnapshot() throws Exception {
         String first = create(KEY);
         create(KEY + "2");
-        var listing = mvc.perform(get(BASE).principal(owner).param("limit", "1")).andExpect(status().isOk())
+        var listing = mvc.perform(get(BASE).principal(owner).header("X-Delegation-Resource", UUID.randomUUID())
+                        .param("limit", "1")).andExpect(status().isOk())
                 .andReturn().getResponse();
         var cursor = JSON.readTree(listing.getContentAsString()).path("nextCursor").asString();
-        mvc.perform(get(BASE).principal(outsider).param("cursor", cursor)).andExpect(result -> assertEquals(422, result.getResponse().getStatus()));
-        var next = mvc.perform(get(BASE).principal(owner).param("cursor", cursor)).andExpect(status().isOk())
+        mvc.perform(get(BASE).principal(outsider).header("X-Delegation-Resource", UUID.randomUUID())
+                .param("cursor", cursor)).andExpect(result -> assertEquals(422, result.getResponse().getStatus()));
+        var next = mvc.perform(get(BASE).principal(owner).header("X-Delegation-Resource", UUID.randomUUID())
+                        .param("cursor", cursor)).andExpect(status().isOk())
                 .andReturn().getResponse();
         assertEquals(1, JSON.readTree(next.getContentAsString()).path("items").size());
         var message = submit(first, KEY, "{\"text\":\"first\"}").andExpect(status().isCreated()).andReturn().getResponse();
@@ -125,7 +129,8 @@ class ConversationControllerTest {
     }
 
     private String create(String key) throws Exception {
-        return mvc.perform(post(BASE).principal(owner).header("Idempotency-Key", key))
+        return mvc.perform(post(BASE).principal(owner).header("X-Delegation-Resource", UUID.randomUUID())
+                        .header("Idempotency-Key", key))
                 .andExpect(status().isCreated()).andReturn().getResponse().getHeader("Location");
     }
 
