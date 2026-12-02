@@ -155,6 +155,25 @@ Phase 11.1–11.3 are implemented offline. Strict TypeScript, ESLint and four No
 
 Phase 11.4 fixture coverage exercises S256, one-time callback state, opaque sessions, CSRF, rotation, logout and scoped Assistant list assertions. Identity still owns authorization and replay decisions. Activation requires accepted Java authorization, token, logout and delegation bindings, registered HTTPS callback and client, provisioned mTLS, and durable session, replay and audit acceptance. The 13 frontend tests, typecheck and lint passed. Production smoke confirmed that fixture mode stayed off and all six auth and conversation route/method combinations returned 503. Phase 11.5 has not started.
 
+
+### First authenticated conversation checkpoint
+
+Focused offline validation passed 32 Identity tests, 23 Assistant tests and 15 frontend tests. The Java checks used the recovered project-local Maven caches and ran sequentially. Servlet certificate and JDBC fixtures exercised the ingress; live connector and PostgreSQL acceptance remain pending.
+
+The unbound Java Identity HTTP adapter reuses audited code exchange, refresh rotation, logout, administrative revocation, current session checks and scoped assertion issuance. Browser authorization requires a fresh credential proof and a trusted, CSRF-protected approval bound to the OAuth request. The BFF callback accepts Java's padded codes. The contract below is available for offline review. Shipped profiles still deny protected routes.
+
+| Caller | Identity endpoint | Contract |
+| --- | --- | --- |
+| Browser | GET /oauth2/authorize | Code response, client, exact callback, scope, audience, state and S256 challenge. A trusted Identity login interaction approves the exact request. Success redirects with code, state and issuer. |
+| BFF mTLS | POST /oauth2/token | Client Basic authentication and OAuth form for code/verifier/callback or refresh. Returns a bearer token pair and expires_in. |
+| BFF mTLS | POST /api/v1/auth/session/current, /logout, /revoke | Bearer session token. Current takes operation; logout revokes its own session; revoke requires administrative permission and a subject/session form. |
+| BFF mTLS | POST /api/v1/auth/assistant-assertions | Bearer session token, operation and resource form. Identity fixes actor and destination and audits issuance before returning the assertion. |
+| Assistant mTLS | POST /api/v1/auth/assistant-assertions/current | Form with operation, client, subject, session and expiry from Assistant's verified assertion. Returns 204 only while Identity still permits the scoped session. |
+
+Assistant reads client certificates from the direct servlet connector, validates its pinned CA trust and exact BFF service SAN, and binds the leaf fingerprint to the signed assertion. After signature, scope, resource and current authorization checks, Assistant claims replay and appends safe audit metadata in one PostgreSQL insert. The V4 migration is source only. The protected connector, trust and adapters remain unbound.
+
+Remaining before the first live conversation: accept the Identity browser login interaction and failed-attempt audit, durable Identity issuance audit and BFF session store, registered client and HTTPS callback, service TLS and signing trust, and isolated PostgreSQL migrations, grants, revocation, replay/audit and restore behavior. Bind and accept the protected routes, then verify authenticated Assistant-to-AI HTTPS, Kafka deletion invalidation and approved Groq processing. The BFF currently covers conversation list; authenticated browser create and send are still required for the first user-visible turn.
+
 ## Phase 12 Job application and professional networking assistance
 
 Evaluate Naukri.com and LinkedIn. Use scheduled job discovery, job matching, truthful resume tailoring and application preparation to support user-approved applications. Add recruiter and relevant contact discovery, personalized connection invitation drafts and referral-request assistance. Track duplicate applications, submissions, invitations, referrals, responses and interviews. Report daily discoveries, activity and follow-ups.

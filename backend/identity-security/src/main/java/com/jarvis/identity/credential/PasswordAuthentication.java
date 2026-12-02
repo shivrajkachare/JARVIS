@@ -8,7 +8,7 @@ import java.util.concurrent.Semaphore;
 import com.jarvis.identity.domain.IdentityAccount.Status;
 
 /** Unbound application boundary. No HTTP endpoint, Spring bean or session issuer. */
-final class PasswordAuthentication {
+public final class PasswordAuthentication {
     interface Credentials {
         Optional<Credential> lookup(UUID accountId);
 
@@ -32,6 +32,8 @@ final class PasswordAuthentication {
             return "Credential[redacted]";
         }
     }
+
+    public record VerifiedLogin(UUID account, long revision) {}
 
     private final PasswordHashing hashing;
     private final AttemptThrottle throttle;
@@ -60,6 +62,10 @@ final class PasswordAuthentication {
     }
 
     Optional<UUID> verify(UUID account, UUID source, char[] password, UUID requestId) {
+        return verifyLogin(account, source, password, requestId).map(VerifiedLogin::account);
+    }
+
+    public Optional<VerifiedLogin> verifyLogin(UUID account, UUID source, char[] password, UUID requestId) {
         try {
             if (!PasswordHashing.validInput(password) || !throttle.admit(account, source) || !work.tryAcquire()) {
                 return Optional.empty();
@@ -74,7 +80,8 @@ final class PasswordAuthentication {
                 Optional<String> replacement = hashing.shouldRehash(record.verifier())
                         ? Optional.of(hashing.encode(password)) : Optional.empty();
                 return credentials.complete(account, record.revision(), replacement, requestId)
-                        ? Optional.of(account) : Optional.empty();
+                        ? Optional.of(new VerifiedLogin(account, replacement.isPresent()
+                                ? Math.incrementExact(record.revision()) : record.revision())) : Optional.empty();
             } finally {
                 work.release();
             }

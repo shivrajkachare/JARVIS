@@ -44,6 +44,10 @@ final class AiHttpClient implements AiGeneration.Client {
     // No default trust or endpoint. Supply an operator-reviewed private CA and Assistant client key
     // in the context, plus a pinned origin whose hostname must match the peer certificate.
     static AiHttpClient mutualTls(URI origin, SSLContext trustAndIdentity, Duration connectTimeout) {
+        return new AiHttpClient(directTls(trustAndIdentity, connectTimeout)::sendAsync, origin);
+    }
+
+    static HttpClient directTls(SSLContext trustAndIdentity, Duration connectTimeout) {
         if (connectTimeout.isZero() || connectTimeout.isNegative()
                 || connectTimeout.compareTo(Duration.ofSeconds(2)) > 0) {
             throw new IllegalArgumentException("Invalid AI connection timeout");
@@ -51,10 +55,9 @@ final class AiHttpClient implements AiGeneration.Client {
         var parameters = new SSLParameters();
         parameters.setEndpointIdentificationAlgorithm("HTTPS");
         parameters.setProtocols(new String[] {"TLSv1.3", "TLSv1.2"});
-        var http = HttpClient.newBuilder().sslContext(Objects.requireNonNull(trustAndIdentity))
+        return HttpClient.newBuilder().sslContext(Objects.requireNonNull(trustAndIdentity))
                 .sslParameters(parameters).proxy(HttpClient.Builder.NO_PROXY).connectTimeout(connectTimeout)
                 .followRedirects(HttpClient.Redirect.NEVER).build();
-        return new AiHttpClient(http::sendAsync, origin);
     }
 
     // Transport injection for offline testing of the wire contract.

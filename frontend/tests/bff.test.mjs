@@ -72,6 +72,7 @@ function fixture(options = {}) {
       if (options.refreshFails) throw new Error("private upstream hint");
       return tokens("two");
     },
+    async current() { return !options.revoked; },
     async logout(access) {
       calls.logout++;
       assert.match(access, /^access-(one|two)$/);
@@ -108,7 +109,7 @@ function fixture(options = {}) {
     assert.equal(login.status, 303);
     assert.match(login.headers.get("set-cookie"), /Path=\/; Max-Age=300; Secure; HttpOnly; SameSite=Lax/);
     const state = new URL(login.headers.get("location")).searchParams.get("state");
-    return { cookie: cookie(login, "__Host-jarvis-flow"), path: "/api/auth/callback?code=one&state=" + state };
+    return { cookie: cookie(login, "__Host-jarvis-flow"), path: "/api/auth/callback?code=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa%3D&state=" + state };
   }
   async function signIn() {
     const flow = await begin();
@@ -237,4 +238,38 @@ test("token client sends confidential OAuth requests to its configured endpoint 
     { grant_type: "refresh_token", refresh_token: "refresh" },
   ]);
   assert.throws(() => createTokenClient(() => {}, "//else.test", "next-bff", synthetic));
+});
+
+test("Identity wire adapter pins OAuth parameters and never sends browser actor or subject", async () => {
+  const { createIdentity } = await import("../src/server/identity-client.ts");
+  const calls = [];
+  const client = createIdentity(async (path, call) => {
+    calls.push([path, call.headers.Authorization, Object.fromEntries(new URLSearchParams(call.body))]);
+    return path.endsWith("assistant-assertions")
+      ? { status: 200, body: { assertion: "a.b.c" } }
+      : { status: 204, body: null };
+  }, issuer, "next-bff", "x".repeat(43));
+  const url = client.authorizationUrl({ clientId: "next-bff", redirectUri: origin + "/api/auth/callback",
+    audience: "assistant", scopes: ["conversation.read"], state: "state", codeChallenge: "challenge",
+    codeChallengeMethod: "S256", responseType: "code" });
+  assert.equal(url.pathname, "/oauth2/authorize");
+  assert.equal(url.searchParams.get("audience"), "assistant");
+  assert.equal(url.searchParams.get("code_challenge_method"), "S256");
+  assert.equal(await client.current("access"), true);
+  assert.equal(await client.issueCallerAssertion({ access: "access", clientId: "next-bff", actor: "nextjs-bff",
+    audience: "assistant-conversation", operation: "conversation.list", resource: "fixed" }), "a.b.c");
+  assert.equal(await client.logout("access"), true);
+  assert.deepEqual(calls, [
+    ["/api/v1/auth/session/current", "Bearer access", { operation: "conversation.list" }],
+    ["/api/v1/auth/assistant-assertions", "Bearer access", { operation: "conversation.list", resource: "fixed" }],
+    ["/api/v1/auth/session/logout", "Bearer access", {}],
+  ]);
+});
+
+test("revoked sessions no longer return a CSRF token", async () => {
+  const f = fixture({ revoked: true });
+  const cookie = await f.signIn();
+  const result = await f.bff.session(request("/api/auth/session", { cookie }));
+  assert.equal(result.status, 401);
+  assert.equal((await result.json()).csrfToken, undefined);
 });

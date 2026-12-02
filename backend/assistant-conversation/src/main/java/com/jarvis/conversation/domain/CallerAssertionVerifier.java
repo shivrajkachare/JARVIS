@@ -48,6 +48,11 @@ final class CallerAssertionVerifier {
     }
 
     @FunctionalInterface
+    interface CurrentAuthorization {
+        boolean permits(Assertion assertion);
+    }
+
+    @FunctionalInterface
     interface PeerSource {
         /** Adapter supplied only by a directly owned TLS connector with mandatory client verification. */
         VerifiedPeer verifiedClient(HttpServletRequest request);
@@ -85,17 +90,19 @@ final class CallerAssertionVerifier {
     private final Instant trustExpiry;
     private final Clock clock;
     private final ReplayAudit replayAudit;
+    private final CurrentAuthorization currentAuthorization;
     private final Set<String> clients;
     private final Set<String> operations;
     private final Set<String> keyIds;
     private final NimbusJwtDecoder decoder;
 
     CallerAssertionVerifier(String issuer, Instant trustExpiry, List<RSAKey> keys, Set<String> clients,
-                            Set<String> operations, Clock clock, ReplayAudit replayAudit) {
+                            Set<String> operations, Clock clock, CurrentAuthorization currentAuthorization, ReplayAudit replayAudit) {
         this.issuer = Objects.requireNonNull(issuer);
         this.trustExpiry = Objects.requireNonNull(trustExpiry);
         this.clock = Objects.requireNonNull(clock);
         this.replayAudit = Objects.requireNonNull(replayAudit);
+        this.currentAuthorization = Objects.requireNonNull(currentAuthorization);
         this.clients = Set.copyOf(clients);
         this.operations = Set.copyOf(operations);
         if (!validIssuer(issuer) || !clock.instant().isBefore(trustExpiry)
@@ -153,7 +160,10 @@ final class CallerAssertionVerifier {
             }
             var assertion = new Assertion(UUID.fromString(jwt.getId()), UUID.fromString(jwt.getSubject()),
                     UUID.fromString(jwt.getClaimAsString("sid")), resource, operation, clientId, expires);
-            if (!replayAudit.consume(assertion, now)) {
+            if (!currentAuthorization.permits(assertion)) return null;
+            var usedAt = clock.instant();
+            if (!usedAt.isBefore(assertion.expires()) || !replayAudit.consume(assertion, usedAt)
+                    || !clock.instant().isBefore(assertion.expires())) {
                 return null;
             }
             return new Conversations.Actor(assertion.subject(), BFF);

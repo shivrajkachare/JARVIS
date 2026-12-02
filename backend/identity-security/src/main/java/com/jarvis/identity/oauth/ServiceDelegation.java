@@ -75,7 +75,8 @@ final class ServiceDelegation {
                            JwtEncoder encoder, String signingKey) {
         try {
             var peer = peers.client(request);
-            var rule = rule(route, peer, client, resource);
+            if (resource == null || !AccessTokens.isUuid(resource.toString())) throw denied();
+            var rule = rule(route, peer, client);
             return sessions.delegationSubject(userToken, client, rule.permission())
                     .map(identity -> {
                         var now = clock.instant().truncatedTo(ChronoUnit.SECONDS);
@@ -104,12 +105,29 @@ final class ServiceDelegation {
         }
     }
 
+    boolean permitsIssuance(HttpServletRequest request, Route route, String userToken, String client) {
+        var peer = peers.client(request);
+        var configured = rule(route, peer, client);
+        return sessions.delegationSubject(userToken, client, configured.permission()).isPresent();
+    }
+
+    // Only the destination's verified connector identity may query a grant it verified locally.
+    boolean permitsReceive(HttpServletRequest request, Route route, String client, UUID subject, UUID session,
+                           Instant expires) {
+        var peer = peers.client(request);
+        var configured = rules.get(route);
+        var now = clock.instant();
+        return route.audience().equals(peer.service()) && configured != null && configured.clients().contains(client)
+                && now.isBefore(trust.expires()) && now.isBefore(expires) && !expires.isAfter(now.plus(LIFETIME))
+                && sessions.permitsDelegation(subject, session, client, configured.permission(), expires);
+    }
+
     boolean authorize(HttpServletRequest request, String compact, Route expectedRoute, UUID expectedResource,
                       Predicate<Grant> ownerPolicy) {
         try {
             var peer = peers.client(request);
             var grant = trust.verify(compact, peer, expectedRoute, expectedResource, null);
-            var rule = rule(expectedRoute, peer, grant.client(), expectedResource);
+            var rule = rule(expectedRoute, peer, grant.client());
             if (!ownerPolicy.test(grant) || !sessions.permitsDelegation(grant.subject(), grant.session(),
                     grant.client(), rule.permission(), grant.expires())) {
                 return false;
@@ -121,10 +139,9 @@ final class ServiceDelegation {
         }
     }
 
-    private Rule rule(Route route, VerifiedPeers.Peer peer, String client, UUID resource) {
+    private Rule rule(Route route, VerifiedPeers.Peer peer, String client) {
         var rule = rules.get(route);
-        if (rule == null || !route.actor().equals(peer.service()) || client == null || !rule.clients().contains(client)
-                || resource == null || !AccessTokens.isUuid(resource.toString())) {
+        if (rule == null || !route.actor().equals(peer.service()) || client == null || !rule.clients().contains(client)) {
             throw denied();
         }
         return rule;

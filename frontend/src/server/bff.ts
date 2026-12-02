@@ -40,6 +40,7 @@ export interface Identity {
   redeem(request: { code: string; verifier: string; redirectUri: string }): Promise<Tokens | undefined>;
   rotate(refresh: string): Promise<Tokens | undefined>;
   logout(access: string): Promise<boolean>;
+  current(access: string): Promise<boolean>;
   issueCallerAssertion(request: {
     access: string; clientId: string; actor: "nextjs-bff"; audience: "assistant-conversation";
     operation: "conversation.list"; resource: string;
@@ -190,7 +191,7 @@ export function createBff(config?: Config): Handlers {
       const issuers = params.getAll("iss");
       const codes = params.getAll("code");
       if (params.has("error") || issuers.length > 1 || (issuers.length && issuers[0] !== issuer)
-          || codes.length !== 1 || !/^[\w.-]{1,2048}$/.test(codes[0])) return invalidCallback();
+          || codes.length !== 1 || !/^[A-Za-z0-9_=-]{32,256}$/.test(codes[0])) return invalidCallback();
       const prior = readCookie(request, sessionCookie);
       if (prior) {
         const active = await protectedRequest(request, async session => ({ next: session, response: forbidden() }), true);
@@ -207,8 +208,13 @@ export function createBff(config?: Config): Handlers {
     }),
     session: guard(request => request.method !== "GET" ? Promise.resolve(forbidden()) : protectedRequest(request, async session => {
       const active = await current(session);
-      return active ? { next: active, response: response(200, { csrfToken: active.csrf }) }
-        : { response: unauthorized() };
+      if (!active) return { response: unauthorized() };
+      try {
+        return await identity.current(active.access)
+          ? { next: active, response: response(200, { csrfToken: active.csrf }) } : { response: unauthorized() };
+      } catch {
+        return { next: active, response: problem(503, "BACKEND_UNAVAILABLE", "Authenticated access is unavailable.") };
+      }
     })),
     logout: guard(async request => {
       if (request.method !== "POST" || request.headers.get("origin") !== origin) return forbidden();

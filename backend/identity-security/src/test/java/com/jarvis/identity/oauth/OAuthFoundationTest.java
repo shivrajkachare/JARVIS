@@ -254,6 +254,90 @@ class OAuthFoundationTest {
     }
 
     @Test
+    void bffHttpContractIssuesExchangesRefreshesAndChecksCurrentTrust() throws Exception {
+        var sessionsFixture = new SessionFixture();
+        var current = sessions(sessionsFixture);
+        var encoder = new NimbusJwtEncoder(new ImmutableJWKSet<>(new JWKSet(signingKey)));
+        var authority = certificate(null, null, signingKey, true);
+        var bff = certificate(authority, "nextjs-bff", otherKey, false);
+        var assistant = certificate(authority, "assistant-conversation", otherKey, false);
+        var deadline = clock.now.plusSeconds(120);
+        var peers = new VerifiedPeers(List.of(authority), java.util.Map.of(
+                "urn:jarvis:service:nextjs-bff", "nextjs-bff",
+                "urn:jarvis:service:assistant-conversation", "assistant-conversation"), deadline, clock);
+        var trust = new DelegationTrust(ISSUER, List.of(signingKey.toPublicJWK()), deadline, clock);
+        var route = new ServiceDelegation.Route("nextjs-bff", "assistant-conversation", "conversation.list");
+        var issuedGrants = new ArrayList<ServiceDelegation.Grant>();
+        var delegation = new ServiceDelegation(peers, trust, java.util.Map.of(route,
+                new ServiceDelegation.Rule(Set.of(CLIENT), SCOPE)), current, new ServiceDelegation.Journal() {
+                    @Override public void issued(ServiceDelegation.Grant grant) { issuedGrants.add(grant); }
+                    @Override public boolean useOnce(ServiceDelegation.Grant grant, Instant at) { return false; }
+                }, clock);
+        var approved = new java.util.concurrent.atomic.AtomicBoolean();
+        var controller = new IdentityHttp(new IdentityHttp.Bindings((request, authorization) ->
+                approved.get() ? new IdentityHttp.ApprovedLogin(
+                        new com.jarvis.identity.credential.PasswordAuthentication.VerifiedLogin(SUBJECT, 3),
+                        clock.instant().minusSeconds(1)) : null, flow(), current, delegation, peers,
+                encoder, KEY, ISSUER, CLIENT, SCOPES, Set.of("conversation.list"), clock));
+        var mvc = org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup(controller).build();
+        var authorize = org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/oauth2/authorize")
+                .secure(true).param("response_type", "code").param("client_id", CLIENT)
+                .param("redirect_uri", REDIRECT).param("state", "s".repeat(43)).param("scope", SCOPE)
+                .param("code_challenge", challenge).param("code_challenge_method", "S256").param("audience", AUDIENCE);
+        assertEquals(403, mvc.perform(authorize).andReturn().getResponse().getStatus());
+        approved.set(true);
+        var redirect = mvc.perform(authorize).andReturn().getResponse();
+        assertEquals(303, redirect.getStatus());
+        var location = org.springframework.web.util.UriComponentsBuilder.fromUriString(redirect.getHeader("Location"))
+                .build().getQueryParams();
+        assertEquals(ISSUER, location.getFirst("iss"));
+        assertEquals("s".repeat(43), location.getFirst("state"));
+        var credentials = "Basic " + java.util.Base64.getEncoder().encodeToString(
+                (CLIENT + ":" + clientSecret).getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+        var exchange = org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/oauth2/token")
+                .secure(true).contentType("application/x-www-form-urlencoded").header("Authorization", credentials)
+                .requestAttr("jakarta.servlet.request.X509Certificate", new java.security.cert.X509Certificate[] {bff})
+                .param("grant_type", "authorization_code").param("code", location.getFirst("code"))
+                .param("redirect_uri", REDIRECT).param("code_verifier", VERIFIER);
+        var token = mvc.perform(exchange).andReturn().getResponse();
+        assertEquals(200, token.getStatus(), token.getContentAsString());
+        assertEquals("no-store", token.getHeader("Cache-Control"));
+        assertEquals(400, mvc.perform(exchange).andReturn().getResponse().getStatus());
+
+        var refresh = tlsRequest(bff);
+        refresh.setContentType("application/x-www-form-urlencoded");
+        refresh.addHeader("Authorization", credentials);
+        refresh.setParameter("grant_type", "refresh_token");
+        refresh.setParameter("refresh_token", sessionsFixture.credential);
+        var rotated = controller.token(refresh);
+        assertEquals(200, rotated.getStatusCode().value());
+        var access = ((java.util.Map<?, ?>) rotated.getBody()).get("access_token");
+        var call = tlsRequest(bff);
+        call.addHeader("Authorization", "Bearer " + access);
+        call.setParameter("operation", "conversation.list");
+        assertEquals(204, controller.current(call).getStatusCode().value());
+        var resource = UUID.randomUUID();
+        call.setParameter("resource", resource.toString());
+        assertEquals(200, controller.assertion(call).getStatusCode().value());
+        var grant = issuedGrants.getFirst();
+        var check = tlsRequest(assistant);
+        check.setParameter("subject", grant.subject().toString());
+        check.setParameter("session", grant.session().toString());
+        check.setParameter("operation", "conversation.list");
+        check.setParameter("client", CLIENT);
+        check.setParameter("expires", Long.toString(grant.expires().getEpochSecond()));
+        assertEquals(204, controller.assertionCurrent(check).getStatusCode().value());
+        check.setAttribute("jakarta.servlet.request.X509Certificate", new java.security.cert.X509Certificate[] {bff});
+        assertEquals(403, controller.assertionCurrent(check).getStatusCode().value());
+        check.setAttribute("jakarta.servlet.request.X509Certificate", new java.security.cert.X509Certificate[] {assistant});
+        var logout = tlsRequest(bff);
+        logout.addHeader("Authorization", "Bearer " + access);
+        assertEquals(204, controller.logout(logout).getStatusCode().value());
+        assertEquals(403, controller.assertionCurrent(check).getStatusCode().value());
+        assertEquals(403, controller.assertion(call).getStatusCode().value());
+    }
+
+    @Test
     void validExchangeIssuesScopedTokenAndRejectsReplay() {
         var flow = flow();
         var issued = issue(flow, REDIRECT, SCOPES, challenge, "S256", AUDIENCE);
