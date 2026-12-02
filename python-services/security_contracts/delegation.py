@@ -61,7 +61,7 @@ def verified_peer(socket: ssl.SSLSocket, identity: str, now: float) -> tuple[str
     return digest.decode("ascii"), expiry
 
 
-def authorize(
+def verify_grant(
     socket: ssl.SSLSocket,
     compact: str,
     *,
@@ -73,15 +73,9 @@ def authorize(
     allowed_operations: Mapping[str, frozenset[str]],
     resource: str,
     verify_rs256: Callable[[str], tuple[Mapping[str, object], Mapping[str, object]]],
-    local_policy: Callable[[Grant], bool],
-    use_once_with_audit: Callable[[Grant], bool],
     clock: Callable[[], float] = time.time,
-) -> bool:
-    """Apply receiver policy after local pinned-key JOSE verification.
-
-    The verifier must restrict RS256 to configured local public keys.
-    The use callback must atomically insert a unique token ID and required audit.
-    """
+) -> Grant | None:
+    """Verify the peer and signed grant before local authorization and durable consumption."""
     try:
         now = clock()
         actor = "assistant-conversation"
@@ -90,7 +84,7 @@ def authorize(
                 or not isinstance(compact, str) or len(compact) > 4096
                 or not _COMPACT.fullmatch(compact)
                 or not now < trust_expires):
-            return False
+            return None
         thumbprint, cert_expires = verified_peer(socket, actor, now)
         header, claims = verify_rs256(compact)
         client = claims.get("client_id")
@@ -109,10 +103,37 @@ def authorize(
                 or type(issued) is not int or type(claims.get("nbf")) is not int
                 or type(expiry) is not int or issued != claims["nbf"]
                 or not issued <= now < expiry <= min(issued + 60, trust_expires, cert_expires)):
-            return False
-        grant = Grant(*identifiers[:3], client, actor, audience, operation, resource, expiry)
-        return (local_policy(grant) is True and clock() < expiry
-                and use_once_with_audit(grant) is True)
+            return None
+        return Grant(*identifiers[:3], client, actor, audience, operation, resource, expiry)
     except Exception:
         # Driver and decoder failures may include credential values.
+        return None
+
+
+def authorize(
+    socket: ssl.SSLSocket,
+    compact: str,
+    *,
+    issuer: str,
+    trust_expires: float,
+    keys: frozenset[str],
+    audience: str,
+    operation: str,
+    allowed_operations: Mapping[str, frozenset[str]],
+    resource: str,
+    verify_rs256: Callable[[str], tuple[Mapping[str, object], Mapping[str, object]]],
+    local_policy: Callable[[Grant], bool],
+    use_once_with_audit: Callable[[Grant], bool],
+    clock: Callable[[], float] = time.time,
+) -> bool:
+    """Verify, authorize and atomically consume the grant with its required audit."""
+    grant = verify_grant(
+        socket, compact, issuer=issuer, trust_expires=trust_expires, keys=keys, audience=audience,
+        operation=operation, allowed_operations=allowed_operations, resource=resource,
+        verify_rs256=verify_rs256, clock=clock,
+    )
+    try:
+        return (grant is not None and local_policy(grant) is True and clock() < grant.expires
+                and use_once_with_audit(grant) is True)
+    except Exception:
         return False

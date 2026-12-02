@@ -102,6 +102,15 @@ These milestones prepare the protected conversation slice. Live authorization, K
 
 Offline validation for 5.5–5.6 passed 35 Assistant tests, four delegation checks and six foundation checks. The seven relay/JDBC fixture tests include the Spring Kafka producer double. Four workflow tests cover verified ingress, canonical persistence, generation failures and deletion invalidation. [Assistant validation and Phase 6 prerequisites](../backend/assistant-conversation/README.md#phase-55-and-56)
 
+## Phase 6 AI Intelligence
+
+| Milestone | Offline scope | Acceptance still required |
+| --- | --- | --- |
+| 6.1 Python generation receiver | FastAPI contract, scoped RS256 and peer verification, atomic replay audit and execution reservation through the AI-owned PostgreSQL journal | Verify the ASGI peer adapter, trust and current context policy. Accept migrations, grants, concurrency, deletion, restore and reconciliation under the relevant REST, PG and SAFE cases. |
+| 6.2 AI provider abstraction and Groq | Approved single-turn provider contract, bounded Groq client and mocked transport | Authorize an isolated synthetic run after trust, durable state and provider privacy, model, quota and credential controls are accepted. Preserve Kafka and permanent-host gates. |
+
+The Python 3.12 offline run passed 29 AI Intelligence tests, four delegation checks and six foundation checks. The default runtime remains health-only. [Validation and live prerequisites](../python-services/ai-intelligence/README.md#phases-61-and-62)
+
 ## Maintainer decisions and risks
 
 1. Confirm scope for each subsequent implementation task and authorize runtime acceptance independently. The sequencing decision grants no deployment authority.
