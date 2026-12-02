@@ -111,13 +111,15 @@ Offline validation for 5.5–5.6 passed 35 Assistant tests, four delegation chec
 | 6.3 Prompt and context | Separate JARVIS instructions from one authorized turn, with bounded UTF-8 trimming and validated text output | Verify disclosure and prompt behavior under the approved synthetic provider workload. |
 | 6.4 Execution reliability | Durable dispatch and completion fences, explicit reconciliation holds and deletion barrier with response purge | Accept V2, role separation, real lock/rollback behavior, authenticated deletion delivery and the protected connector before live generation. |
 | 6.5 AI agents and controlled tools | Offline orchestration, pure read-only reasoning and structured user-submitted action drafts. Connector feasibility and a no-listener mTLS harness are prepared. | Review the agent and connector candidate. Preserve explicit user submission and Java Task authority for any later task flow. |
-| 6.6 Protected generation integration | Pending | Accept the selected ASGI connector on Windows, then wire the authenticated Assistant-to-Python slice and validate a separately authorized synthetic Groq turn after database, Kafka, trust and provider gates pass. |
+| 6.6 Protected generation integration | Partial. Native Anycorn mTLS and scoped delegation passed on isolated Windows loopback with a controlled journal and provider. | Actual Java-to-Python HTTPS awaits a passing combined resource gate. Isolated PostgreSQL, authenticated Kafka, operational trust and provider approval remain required for a synthetic Groq turn. |
 
 The Python 3.12 offline run passed 29 AI Intelligence tests, four delegation checks and six foundation checks. The default runtime remains health-only. [Validation and live prerequisites](../python-services/ai-intelligence/README.md#phases-61-and-62)
 
 Phase 6.3–6.4 validation passed 34 AI Intelligence tests, 10 focused Assistant tests, four delegation checks and six foundation checks. The protected ASGI connector remains a live acceptance prerequisite. [Connector review and live steps](../python-services/ai-intelligence/README.md#phases-63-and-64)
 
 Phase 6.5 and connector preparation passed 47 AI Intelligence tests, four delegation checks and six foundation checks. The TLS harness used an in-process handshake and ASGI fixture. [Results and remaining steps](../python-services/ai-intelligence/README.md#phase-65-and-connector-preparation)
+
+Phase 6.6 native acceptance verified a process-owned loopback listener, required client certificates, verified ASGI peer evidence, scoped RS256 delegation, replay handling, and graceful cleanup. Offline regressions passed 47 AI tests, 10 Assistant tests, four delegation checks and six foundation checks. Both combined preflight samples, 1,340 and 1,352 MiB available, were below 2,048 MiB, so the Java network run remains pending. [Native checkpoint evidence](../python-services/ai-intelligence/README.md#phase-66-native-mtls-checkpoint)
 
 ## Maintainer decisions and risks
 

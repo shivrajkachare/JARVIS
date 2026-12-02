@@ -6,8 +6,6 @@ import hashlib
 import ssl
 import time
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
-from tempfile import TemporaryDirectory
 from uuid import uuid4
 
 import httpx
@@ -21,6 +19,7 @@ from fastapi import FastAPI, Request, Response
 
 from ai_intelligence.generation_security import GenerationSecurity
 from security_contracts.delegation import tls_context
+from tls_test_workspace import private_root
 
 PEM = serialization.Encoding.PEM
 
@@ -67,14 +66,15 @@ def trust():
         clients[label] = issue(label, issuer=authority, san=x509.UniformResourceIdentifier(f"urn:jarvis:service:{identity}"),
                                usage=ExtendedKeyUsageOID.CLIENT_AUTH, expired=label == "expired")
     # CPython loads the certificate and key from paths. Remove test-only files before the handshakes.
-    with TemporaryDirectory(dir=Path(__file__).parent) as temp:
-        directory = Path(temp)
+    with private_root() as (directory, files):
+        files.update({'ca.crt', 'server.crt', 'server.key'})
         authority = directory / "ca.crt"
         authority.write_bytes(ca[0].public_bytes(PEM))
         cert, key = write_identity(directory, "server", server)
         server_context = tls_context(server=True, ca_file=str(authority), certificate=cert, private_key=key)
         client_contexts = {"missing": ssl.create_default_context(cafile=str(authority))}
         for label, identity in clients.items():
+            files.update({f'{label}.crt', f'{label}.key'})
             cert, key = write_identity(directory, label, identity)
             client_contexts[label] = tls_context(server=False, ca_file=str(authority), certificate=cert, private_key=key)
     return server_context, client_contexts, clients["valid"][0]

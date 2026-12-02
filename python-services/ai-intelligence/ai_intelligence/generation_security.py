@@ -4,14 +4,14 @@ import jwt
 from cryptography.hazmat.primitives.asymmetric.rsa import RSAPublicKey
 from cryptography.hazmat.primitives.serialization import load_pem_public_key
 
-from security_contracts.delegation import Grant, TlsPeer, verify_grant
+from security_contracts.delegation import Grant, TlsPeer, VerifiedPeer, verify_grant
 
 AUDIENCE = "ai-intelligence"
 OPERATION = "generation.create"
 
 
 class GenerationSecurity:
-    def __init__(self, *, peer: Callable[[dict], TlsPeer | None], issuer: str,
+    def __init__(self, *, peer: Callable[[dict], TlsPeer | VerifiedPeer | None], issuer: str,
                  trust_expires: float, keys: Mapping[str, bytes], clients: frozenset[str]):
         if not callable(peer) or not issuer or not keys or not clients:
             raise ValueError("Generation trust configuration is incomplete")

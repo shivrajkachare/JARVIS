@@ -144,7 +144,7 @@ Phase 4.5 offline implementation and validation are complete for Identity code a
 
 Phase 4.6 offline implementation and validation cover service identity, delegation and protected caller contracts. The offline checks passed 57 Identity tests, four Python delegation checks and six foundation contract checks. Live mutual TLS, trust provisioning, durable replay and audit storage, and authenticated workflow acceptance remain gated. See [service delegation foundation](docs/service-delegation-foundation.md).
 
-Phases 5.1–5.6 and 6.1–6.4 were reviewed and synchronized. Phase 6.5 adds an offline proposal-only agent. Connector preparation verified private-CA TLS and RS256 binding with an in-process harness on the temporary Windows laptop. The run passed 47 AI Intelligence tests, four delegation checks and six foundation checks. Phase 6.6, native connector acceptance, isolated PostgreSQL and Kafka acceptance, and approved Groq validation remain open. See [AI Intelligence](python-services/ai-intelligence/README.md#phase-65-and-connector-preparation).
+Phases 5.1–5.6 and 6.1–6.5 were reviewed and synchronized. Phase 6.6 passed isolated native Anycorn mTLS and scoped RS256 acceptance on the temporary Windows laptop. Actual Java-to-Python HTTPS remains pending because available RAM fell below the combined startup gate. Isolated PostgreSQL and authenticated Kafka acceptance, approved Groq validation and permanent-host acceptance remain open. See [AI Intelligence](python-services/ai-intelligence/README.md#phase-66-native-mtls-checkpoint).
 
 Track these confirmed open activities regardless of milestone numbering:
 

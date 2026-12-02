@@ -20,6 +20,14 @@ TlsPeer = ssl.SSLSocket | ssl.SSLObject
 
 
 @dataclass(frozen=True)
+class VerifiedPeer:
+    """Evidence produced by an owned TLS connector after client authentication."""
+    identity: str
+    thumbprint: str
+    expires: float
+
+
+@dataclass(frozen=True)
 class Grant:
     token_id: str
     subject: str
@@ -63,7 +71,7 @@ def verified_peer(socket: TlsPeer, identity: str, now: float) -> tuple[str, floa
 
 
 def verify_grant(
-    socket: TlsPeer,
+    socket: TlsPeer | VerifiedPeer,
     compact: str,
     *,
     issuer: str,
@@ -86,7 +94,12 @@ def verify_grant(
                 or not _COMPACT.fullmatch(compact)
                 or not now < trust_expires):
             return None
-        thumbprint, cert_expires = verified_peer(socket, actor, now)
+        if isinstance(socket, VerifiedPeer):
+            if socket.identity != actor or not now < socket.expires:
+                return None
+            thumbprint, cert_expires = socket.thumbprint, socket.expires
+        else:
+            thumbprint, cert_expires = verified_peer(socket, actor, now)
         header, claims = verify_rs256(compact)
         client = claims.get("client_id")
         aud = claims.get("aud")
