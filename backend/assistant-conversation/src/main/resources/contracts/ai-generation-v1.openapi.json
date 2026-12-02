@@ -1,0 +1,106 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Assistant to AI Intelligence generation contract",
+    "version": "1.0.0",
+    "description": "Offline caller contract. AI receiver activation, including replay and required audit, is gated."
+  },
+  "security": [{"serviceIdentity":[],"delegation":[]}],
+  "paths": {
+    "/api/v1/generation-requests": {
+      "post": {
+        "operationId": "generateAssistantReply",
+        "description": "Requires Assistant mutual TLS identity and fresh Identity delegation with audience ai-intelligence, scope generation.create, and resource conversationId. The original user is carried only by the grant. The idempotency key is messageId. The receiver must reconcile replay before executing again.",
+        "parameters": [
+          {"name":"Idempotency-Key","in":"header","required":true,"schema":{"type":"string","format":"uuid"}},
+          {"name":"X-Correlation-Id","in":"header","required":true,"schema":{"type":"string","format":"uuid"}}
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {"application/json":{"schema":{"$ref":"#/components/schemas/GenerationRequest"}}}
+        },
+        "responses": {
+          "200": {
+            "description": "Echo the request identifiers and return the generated text",
+            "content": {"application/json":{"schema":{"$ref":"#/components/schemas/GenerationResponse"}}}
+          },
+          "400": {"$ref":"#/components/responses/Problem"},
+          "401": {"$ref":"#/components/responses/Problem"},
+          "403": {"$ref":"#/components/responses/Problem"},
+          "409": {"$ref":"#/components/responses/Problem"},
+          "413": {"$ref":"#/components/responses/Problem"},
+          "415": {"$ref":"#/components/responses/Problem"},
+          "422": {"$ref":"#/components/responses/Problem"},
+          "429": {"$ref":"#/components/responses/Problem"},
+          "503": {"$ref":"#/components/responses/Problem"},
+          "504": {"$ref":"#/components/responses/Problem"}
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "serviceIdentity": {"type":"mutualTLS"},
+      "delegation": {"type":"http","scheme":"bearer","bearerFormat":"jarvis-delegation+jwt"}
+    },
+    "responses": {
+      "Problem": {
+        "description": "Problem Details",
+        "content": {"application/problem+json":{"schema":{"$ref":"#/components/schemas/Problem"}}},
+        "headers": {
+          "X-Request-Id": {"schema":{"type":"string","format":"uuid"}},
+          "X-Correlation-Id": {"schema":{"type":"string","format":"uuid"}},
+          "Cache-Control": {"schema":{"const":"no-store"}},
+          "WWW-Authenticate": {"description":"Bearer challenge on 401","schema":{"type":"string"}}
+        }
+      }
+    },
+    "schemas": {
+      "GenerationRequest": {
+        "type": "object",
+        "required": ["schemaVersion","conversationId","messageId","correlationId","text"],
+        "properties": {
+          "schemaVersion": {"const":1},
+          "conversationId": {"type":"string","format":"uuid"},
+          "messageId": {"type":"string","format":"uuid"},
+          "correlationId": {"type":"string","format":"uuid"},
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 16384,
+            "description": "Non-blank, valid UTF-8, maximum 16384 bytes."
+          }
+        },
+        "additionalProperties": false
+      },
+      "GenerationResponse": {
+        "type": "object",
+        "required": ["schemaVersion","conversationId","messageId","correlationId","text"],
+        "properties": {
+          "schemaVersion": {"const":1},
+          "conversationId": {"type":"string","format":"uuid"},
+          "messageId": {"type":"string","format":"uuid"},
+          "correlationId": {"type":"string","format":"uuid"},
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 16384,
+            "description": "Non-blank, valid UTF-8, maximum 16384 bytes."
+          }
+        }
+      },
+      "Problem": {
+        "type": "object",
+        "required": ["type","title","status","detail","code","requestId"],
+        "properties": {
+          "type": {"type":"string","format":"uri"},
+          "title": {"type":"string"},
+          "status": {"type":"integer"},
+          "detail": {"type":"string"},
+          "code": {"type":"string"},
+          "requestId": {"type":"string","format":"uuid"}
+        }
+      }
+    }
+  }
+}

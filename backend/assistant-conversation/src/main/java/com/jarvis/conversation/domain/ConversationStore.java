@@ -14,7 +14,9 @@ interface ConversationStore {
 
     interface Work {
         Conversation lockOwned(UUID owner, UUID id);
+        List<Conversation> listOwned(UUID owner, UUID after, int limit);
         Replay reserve(Request request, Replay proposed);
+        Replay replay(Request request);
         void insert(Conversation conversation);
         void insert(Message message);
         void update(Conversation conversation);

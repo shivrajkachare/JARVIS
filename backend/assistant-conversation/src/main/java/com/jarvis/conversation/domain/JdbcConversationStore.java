@@ -2,6 +2,8 @@ package com.jarvis.conversation.domain;
 
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
@@ -60,11 +62,18 @@ final class JdbcConversationStore implements ConversationStore {
                            created_at, updated_at
                     FROM assistant.conversation
                     WHERE conversation_id = ? AND owner_id = ? FOR UPDATE
-                    """, (row, index) -> new Conversation(row.getObject("conversation_id", UUID.class),
-                    row.getObject("owner_id", UUID.class), row.getObject("source_scope_id", UUID.class),
-                    Status.valueOf(row.getString("status")), row.getLong("revision"), row.getLong("last_position"),
-                    row.getObject("created_at", OffsetDateTime.class).toInstant(),
-                    row.getObject("updated_at", OffsetDateTime.class).toInstant()), id, owner));
+                    """, JdbcConversationStore::conversation, id, owner));
+        }
+
+        @Override
+        public List<Conversation> listOwned(UUID owner, UUID after, int limit) {
+            return jdbc.query("""
+                    SELECT conversation_id, owner_id, source_scope_id, status, revision, last_position,
+                           created_at, updated_at
+                    FROM assistant.conversation
+                    WHERE owner_id = ? AND status <> 'DELETED' AND conversation_id > ?
+                    ORDER BY conversation_id LIMIT ?
+                    """, JdbcConversationStore::conversation, owner, after == null ? new UUID(0, 0) : after, limit);
         }
 
         @Override
@@ -79,16 +88,21 @@ final class JdbcConversationStore implements ConversationStore {
             if (inserted == 1) {
                 return null;
             }
-            var replay = only(jdbc.query("""
+            var replay = replay(request);
+            if (inserted != 0 || replay == null) {
+                throw unavailable();
+            }
+            return replay;
+        }
+
+        @Override
+        public Replay replay(Request request) {
+            return only(jdbc.query("""
                     SELECT fingerprint, result_id, position FROM assistant.request_replay
                     WHERE subject_id = ? AND caller = ? AND action = ? AND target_id = ? AND key_digest = ?
                     """, (row, index) -> new Replay(row.getString("fingerprint"), row.getObject("result_id", UUID.class),
                     row.getLong("position")), request.actor().subject(), request.actor().caller(),
                     request.action().name(), request.target(), request.keyDigest()));
-            if (inserted != 0 || replay == null) {
-                throw unavailable();
-            }
-            return replay;
         }
 
         @Override
@@ -161,6 +175,14 @@ final class JdbcConversationStore implements ConversationStore {
                     """, event.eventId(), event.aggregateId(), event.sourceRevision(), event.sourceScopeId(),
                     event.correlationId(), event.occurredAt().atOffset(ZoneOffset.UTC)));
         }
+    }
+
+    private static Conversation conversation(ResultSet row, int index) throws SQLException {
+        return new Conversation(row.getObject("conversation_id", UUID.class),
+                row.getObject("owner_id", UUID.class), row.getObject("source_scope_id", UUID.class),
+                Status.valueOf(row.getString("status")), row.getLong("revision"), row.getLong("last_position"),
+                row.getObject("created_at", OffsetDateTime.class).toInstant(),
+                row.getObject("updated_at", OffsetDateTime.class).toInstant());
     }
 
     private static <T> T only(List<T> rows) {

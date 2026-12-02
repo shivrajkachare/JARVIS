@@ -156,7 +156,7 @@ class ConversationTest {
         assertNull(failure.getCause());
     }
 
-    private static final class Store implements ConversationStore, ConversationStore.Work {
+    static final class Store implements ConversationStore, ConversationStore.Work {
         private Map<UUID, Conversation> conversations = new HashMap<>();
         private List<Message> messages = new ArrayList<>();
         private Map<Request, Replay> replays = new HashMap<>();
@@ -191,7 +191,14 @@ class ConversationTest {
             var value = conversations.get(id);
             return value != null && value.owner().equals(owner) ? value : null;
         }
+        @Override public List<Conversation> listOwned(UUID owner, UUID after, int limit) {
+            return conversations.values().stream()
+                    .filter(value -> value.owner().equals(owner) && value.status() != Status.DELETED)
+                    .filter(value -> after == null || value.id().toString().compareTo(after.toString()) > 0)
+                    .sorted(java.util.Comparator.comparing(value -> value.id().toString())).limit(limit).toList();
+        }
         @Override public Replay reserve(Request request, Replay proposed) { return replays.putIfAbsent(request, proposed); }
+        @Override public Replay replay(Request request) { return replays.get(request); }
         @Override public void insert(Conversation conversation) { conversations.put(conversation.id(), conversation); }
         @Override public void insert(Message message) { messages.add(message); }
         @Override public void update(Conversation conversation) { conversations.put(conversation.id(), conversation); }

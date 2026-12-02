@@ -16,10 +16,11 @@ final class Conversations {
     static final int MAX_TEXT_BYTES = 16_384;
     static final long MAX_REVISION = 9_007_199_254_740_991L;
     static final int MAX_PAGE = 100;
+    private static final String GENERATION_KEY = "generation-v1-";
 
     enum Status { ACTIVE, ARCHIVED, DELETED }
     enum Role { USER, ASSISTANT }
-    enum Action { CREATE, READ, APPEND_USER, APPEND_ASSISTANT, ARCHIVE, DELETE }
+    enum Action { CREATE, LIST, READ, APPEND_USER, APPEND_ASSISTANT, ARCHIVE, DELETE }
     enum Error { INVALID, DENIED, NOT_FOUND, CONFLICT, STALE, UNAVAILABLE }
 
     static final class Failure extends RuntimeException {
@@ -111,6 +112,9 @@ final class Conversations {
         var action = role == Role.USER ? Action.APPEND_USER : Action.APPEND_ASSISTANT;
         require(actor, action, conversation);
         validateText(text);
+        if (role == Role.ASSISTANT && idempotencyKey != null && idempotencyKey.startsWith(GENERATION_KEY)) {
+            throw new Failure(Error.INVALID);
+        }
         var request = request(actor, action, conversation, idempotencyKey);
         var fingerprint = digest(text);
         return store.transact(work -> {
@@ -142,11 +146,123 @@ final class Conversations {
         return store.transact(work -> visible(work, actor, conversation));
     }
 
+    Message message(Actor actor, UUID conversation, long position) {
+        require(actor, Action.READ, conversation);
+        return store.transact(work -> {
+            var state = visible(work, actor, conversation);
+            var found = position > 0 && position <= state.lastPosition() ? work.message(conversation, position) : null;
+            if (found == null) {
+                throw new Failure(Error.NOT_FOUND);
+            }
+            return found;
+        });
+    }
+
+    record GenerationSource(long revision, Message user, Message completed) {}
+
+    GenerationSource generationSource(Actor user, UUID conversation, UUID messageId, long position) {
+        var workflow = generationActor(user, conversation);
+        var request = generationRequest(workflow, conversation, messageId);
+        return store.transact(work -> {
+            var state = visible(work, user, conversation);
+            var input = generationInput(work, state, messageId, position);
+            var completed = generated(work, request, messageId);
+            if (completed == null) {
+                requireLatest(state, input);
+            }
+            return new GenerationSource(state.revision(), input, completed);
+        });
+    }
+
+    Message completeGeneration(Actor user, UUID conversation, UUID messageId, long position,
+                               long revision, String text) {
+        var workflow = generationActor(user, conversation);
+        var request = generationRequest(workflow, conversation, messageId);
+        validateText(text);
+        return store.transact(work -> {
+            var state = visible(work, user, conversation);
+            var input = generationInput(work, state, messageId, position);
+            var existing = generated(work, request, messageId);
+            if (existing != null) {
+                return existing;
+            }
+            requireLatest(state, input);
+            if (state.revision() != revision) {
+                throw new Failure(Error.STALE);
+            }
+            var changed = state.append(now());
+            var output = new Message(UUID.randomUUID(), conversation, changed.lastPosition(), Role.ASSISTANT, text,
+                    changed.updatedAt());
+            if (work.reserve(request, new Replay(digest(GENERATION_KEY + messageId), output.id(),
+                    output.position())) != null) {
+                throw new Failure(Error.UNAVAILABLE);
+            }
+            work.insert(output);
+            work.update(changed);
+            return output;
+        });
+    }
+
+    private Actor generationActor(Actor user, UUID conversation) {
+        require(user, Action.READ, conversation);
+        var workflow = new Actor(user.subject(), "assistant-conversation");
+        require(workflow, Action.APPEND_ASSISTANT, conversation);
+        return workflow;
+    }
+
+    private static Request generationRequest(Actor actor, UUID conversation, UUID messageId) {
+        if (messageId == null) {
+            throw new Failure(Error.INVALID);
+        }
+        return request(actor, Action.APPEND_ASSISTANT, conversation, GENERATION_KEY + messageId);
+    }
+
+    private static Message generationInput(ConversationStore.Work work, Conversation state, UUID messageId,
+                                           long position) {
+        var input = position > 0 && position <= state.lastPosition() ? work.message(state.id(), position) : null;
+        if (input == null || input.role() != Role.USER || !input.id().equals(messageId)) {
+            throw new Failure(Error.NOT_FOUND);
+        }
+        return input;
+    }
+
+    private static Message generated(ConversationStore.Work work, Request request, UUID messageId) {
+        var replay = work.replay(request);
+        if (replay == null) {
+            return null;
+        }
+        var result = work.message(request.target(), replay.position());
+        if (!replay.fingerprint().equals(digest(GENERATION_KEY + messageId)) || result == null
+                || result.role() != Role.ASSISTANT || !result.id().equals(replay.result())) {
+            throw new Failure(Error.UNAVAILABLE);
+        }
+        return result;
+    }
+
+    private static void requireLatest(Conversation state, Message input) {
+        if (state.status() != Status.ACTIVE || state.lastPosition() != input.position()) {
+            throw new Failure(Error.CONFLICT);
+        }
+    }
+
+    List<Conversation> list(Actor actor, UUID after, int limit) {
+        require(actor, Action.LIST, null);
+        validateLimit(limit);
+        return store.transact(work -> work.listOwned(actor.subject(), after, limit + 1));
+    }
+
+    static void validateLimit(int limit) {
+        if (limit < 1 || limit > MAX_PAGE) {
+            throw new Failure(Error.INVALID);
+        }
+    }
+
     Page history(Actor actor, UUID conversation, int limit, Cursor cursor) {
         require(actor, Action.READ, conversation);
-        if (limit < 1 || limit > MAX_PAGE || (cursor != null && (!actor.subject().equals(cursor.owner())
+        validateLimit(limit);
+        if (cursor != null && (!actor.subject().equals(cursor.owner())
                 || !conversation.equals(cursor.conversation()) || cursor.after() < 1
-                || cursor.after() >= cursor.through()))) {
+                || cursor.after() >= cursor.through())) {
             throw new Failure(Error.INVALID);
         }
         return store.transact(work -> {
@@ -213,7 +329,7 @@ final class Conversations {
     }
 
     private void require(Actor actor, Action action, UUID conversation) {
-        if (actor == null || (action != Action.CREATE && conversation == null)) {
+        if (actor == null || (action != Action.CREATE && action != Action.LIST && conversation == null)) {
             throw new Failure(Error.DENIED);
         }
         boolean allowed;
@@ -256,7 +372,7 @@ final class Conversations {
         }
     }
 
-    private static void validateText(String text) {
+    static void validateText(String text) {
         if (text == null || text.length() > MAX_TEXT_BYTES || text.isBlank() || text.indexOf(0) >= 0
                 || !StandardCharsets.UTF_8.newEncoder().canEncode(text)
                 || text.getBytes(StandardCharsets.UTF_8).length > MAX_TEXT_BYTES) {

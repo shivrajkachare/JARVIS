@@ -1,0 +1,312 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Assistant Conversation offline API",
+    "version": "1.0.0",
+    "description": "Protected ingress contract. The default Assistant runtime exposes health endpoints only."
+  },
+  "security": [{"verifiedCaller":[]}],
+  "paths": {
+    "/api/v1/conversations": {
+      "post": {
+        "operationId": "createConversation",
+        "description": "Requires conversation creation.",
+        "parameters": [{"$ref":"#/components/parameters/Key"}],
+        "responses": {
+          "201": {
+            "description": "Created or replayed",
+            "content": {"application/json":{"schema":{"$ref":"#/components/schemas/Conversation"}}},
+            "headers": {
+              "Location": {"schema":{"type":"string","format":"uri-reference"}},
+              "ETag": {"schema":{"type":"string"}},
+              "X-Request-Id": {"schema":{"type":"string","format":"uuid"}},
+              "X-Correlation-Id": {"schema":{"type":"string","format":"uuid"}},
+              "Cache-Control": {"schema":{"const":"no-store"}}
+            }
+          },
+          "400": {"$ref":"#/components/responses/Problem"},
+          "401": {"$ref":"#/components/responses/Problem"},
+          "403": {"$ref":"#/components/responses/Problem"},
+          "404": {"$ref":"#/components/responses/Problem"},
+          "413": {"$ref":"#/components/responses/Problem"},
+          "422": {"$ref":"#/components/responses/Problem"},
+          "500": {"$ref":"#/components/responses/Problem"},
+          "503": {"$ref":"#/components/responses/Problem"}
+        }
+      },
+      "get": {
+        "operationId": "listConversations",
+        "description": "Requires conversation listing.",
+        "parameters": [{"$ref":"#/components/parameters/Limit"},{"$ref":"#/components/parameters/Cursor"}],
+        "responses": {
+          "200": {
+            "description": "Owner-scoped page",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["items","nextCursor"],
+                  "properties": {
+                    "items": {"type":"array","maxItems":100,"items":{"$ref":"#/components/schemas/Conversation"}},
+                    "nextCursor": {"type":["string","null"]}
+                  }
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": {"schema":{"type":"string","format":"uuid"}},
+              "X-Correlation-Id": {"schema":{"type":"string","format":"uuid"}},
+              "Cache-Control": {"schema":{"const":"no-store"}}
+            }
+          },
+          "400": {"$ref":"#/components/responses/Problem"},
+          "401": {"$ref":"#/components/responses/Problem"},
+          "403": {"$ref":"#/components/responses/Problem"},
+          "422": {"$ref":"#/components/responses/Problem"},
+          "500": {"$ref":"#/components/responses/Problem"},
+          "503": {"$ref":"#/components/responses/Problem"}
+        }
+      }
+    },
+    "/api/v1/conversations/{id}": {
+      "parameters": [{"$ref":"#/components/parameters/Id"}],
+      "get": {
+        "operationId": "getConversation",
+        "description": "Requires conversation read and ownership.",
+        "responses": {
+          "200": {
+            "description": "Conversation",
+            "content": {"application/json":{"schema":{"$ref":"#/components/schemas/Conversation"}}},
+            "headers": {
+              "ETag": {"schema":{"type":"string"}},
+              "X-Request-Id": {"schema":{"type":"string","format":"uuid"}},
+              "X-Correlation-Id": {"schema":{"type":"string","format":"uuid"}},
+              "Cache-Control": {"schema":{"const":"no-store"}}
+            }
+          },
+          "400": {"$ref":"#/components/responses/Problem"},
+          "401": {"$ref":"#/components/responses/Problem"},
+          "403": {"$ref":"#/components/responses/Problem"},
+          "404": {"$ref":"#/components/responses/Problem"},
+          "500": {"$ref":"#/components/responses/Problem"},
+          "503": {"$ref":"#/components/responses/Problem"}
+        }
+      },
+      "delete": {
+        "operationId": "deleteConversation",
+        "description": "Requires conversation deletion and ownership.",
+        "parameters": [{"$ref":"#/components/parameters/Key"},{"$ref":"#/components/parameters/IfMatch"}],
+        "responses": {
+          "204": {
+            "description": "Deleted or replayed",
+            "headers": {
+              "X-Request-Id": {"schema":{"type":"string","format":"uuid"}},
+              "X-Correlation-Id": {"schema":{"type":"string","format":"uuid"}},
+              "Cache-Control": {"schema":{"const":"no-store"}}
+            }
+          },
+          "400": {"$ref":"#/components/responses/Problem"},
+          "401": {"$ref":"#/components/responses/Problem"},
+          "403": {"$ref":"#/components/responses/Problem"},
+          "404": {"$ref":"#/components/responses/Problem"},
+          "409": {"$ref":"#/components/responses/Problem"},
+          "412": {"$ref":"#/components/responses/Problem"},
+          "413": {"$ref":"#/components/responses/Problem"},
+          "422": {"$ref":"#/components/responses/Problem"},
+          "428": {"$ref":"#/components/responses/Problem"},
+          "500": {"$ref":"#/components/responses/Problem"},
+          "503": {"$ref":"#/components/responses/Problem"}
+        }
+      }
+    },
+    "/api/v1/conversations/{id}/messages": {
+      "parameters": [{"$ref":"#/components/parameters/Id"}],
+      "post": {
+        "operationId": "submitUserMessage",
+        "description": "Requires user-message submission and ownership.",
+        "parameters": [{"$ref":"#/components/parameters/Key"}],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {"schema":{"$ref":"#/components/schemas/UserMessage"},"example":{"text":"Synthetic user message"}}
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Stored user message or replay",
+            "content": {"application/json":{"schema":{"$ref":"#/components/schemas/Message"}}},
+            "headers": {
+              "Location": {"schema":{"type":"string","format":"uri-reference"}},
+              "X-Request-Id": {"schema":{"type":"string","format":"uuid"}},
+              "X-Correlation-Id": {"schema":{"type":"string","format":"uuid"}},
+              "Cache-Control": {"schema":{"const":"no-store"}}
+            }
+          },
+          "400": {"$ref":"#/components/responses/Problem"},
+          "401": {"$ref":"#/components/responses/Problem"},
+          "403": {"$ref":"#/components/responses/Problem"},
+          "404": {"$ref":"#/components/responses/Problem"},
+          "409": {"$ref":"#/components/responses/Problem"},
+          "413": {"$ref":"#/components/responses/Problem"},
+          "415": {"$ref":"#/components/responses/Problem"},
+          "422": {"$ref":"#/components/responses/Problem"},
+          "500": {"$ref":"#/components/responses/Problem"},
+          "503": {"$ref":"#/components/responses/Problem"}
+        }
+      },
+      "get": {
+        "operationId": "listMessages",
+        "description": "Requires conversation read and ownership.",
+        "parameters": [{"$ref":"#/components/parameters/Limit"},{"$ref":"#/components/parameters/Cursor"}],
+        "responses": {
+          "200": {
+            "description": "Snapshot page",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["items","nextCursor"],
+                  "properties": {
+                    "items": {"type":"array","maxItems":100,"items":{"$ref":"#/components/schemas/Message"}},
+                    "nextCursor": {"type":["string","null"]}
+                  }
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": {"schema":{"type":"string","format":"uuid"}},
+              "X-Correlation-Id": {"schema":{"type":"string","format":"uuid"}},
+              "Cache-Control": {"schema":{"const":"no-store"}}
+            }
+          },
+          "400": {"$ref":"#/components/responses/Problem"},
+          "401": {"$ref":"#/components/responses/Problem"},
+          "403": {"$ref":"#/components/responses/Problem"},
+          "404": {"$ref":"#/components/responses/Problem"},
+          "422": {"$ref":"#/components/responses/Problem"},
+          "500": {"$ref":"#/components/responses/Problem"},
+          "503": {"$ref":"#/components/responses/Problem"}
+        }
+      }
+    },
+    "/api/v1/conversations/{id}/messages/{position}": {
+      "parameters": [
+        {"$ref":"#/components/parameters/Id"},
+        {
+          "name": "position",
+          "in": "path",
+          "required": true,
+          "schema": {"type":"integer","minimum":1,"maximum":9007199254740991}
+        }
+      ],
+      "get": {
+        "operationId": "getMessage",
+        "description": "Requires conversation read and ownership.",
+        "responses": {
+          "200": {
+            "description": "Stored message",
+            "content": {"application/json":{"schema":{"$ref":"#/components/schemas/Message"}}},
+            "headers": {
+              "X-Request-Id": {"schema":{"type":"string","format":"uuid"}},
+              "X-Correlation-Id": {"schema":{"type":"string","format":"uuid"}},
+              "Cache-Control": {"schema":{"const":"no-store"}}
+            }
+          },
+          "400": {"$ref":"#/components/responses/Problem"},
+          "401": {"$ref":"#/components/responses/Problem"},
+          "403": {"$ref":"#/components/responses/Problem"},
+          "404": {"$ref":"#/components/responses/Problem"},
+          "500": {"$ref":"#/components/responses/Problem"},
+          "503": {"$ref":"#/components/responses/Problem"}
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "verifiedCaller": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "Verified BFF and delegated user context. Production trust is gated."
+      }
+    },
+    "parameters": {
+      "Id": {"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}},
+      "Limit": {"name":"limit","in":"query","schema":{"type":"integer","minimum":1,"maximum":100,"default":25}},
+      "Cursor": {"name":"cursor","in":"query","schema":{"type":"string","maxLength":120}},
+      "Key": {
+        "name": "Idempotency-Key",
+        "in": "header",
+        "required": true,
+        "schema": {"type":"string","pattern":"^[A-Za-z0-9_-]{16,128}$"}
+      },
+      "IfMatch": {
+        "name": "If-Match",
+        "in": "header",
+        "required": true,
+        "schema": {"type":"string","pattern":"^\"[1-9][0-9]{0,15}\"$"}
+      }
+    },
+    "responses": {
+      "Problem": {
+        "description": "Problem Details",
+        "content": {"application/problem+json":{"schema":{"$ref":"#/components/schemas/Problem"}}},
+        "headers": {
+          "X-Request-Id": {"schema":{"type":"string","format":"uuid"}},
+          "X-Correlation-Id": {"schema":{"type":"string","format":"uuid"}},
+          "Cache-Control": {"schema":{"const":"no-store"}},
+          "WWW-Authenticate": {"description":"Bearer challenge on 401","schema":{"type":"string"}}
+        }
+      }
+    },
+    "schemas": {
+      "Conversation": {
+        "type": "object",
+        "required": ["id","status","revision","createdAt","updatedAt"],
+        "properties": {
+          "id": {"type":"string","format":"uuid"},
+          "status": {"type":"string","enum":["ACTIVE","ARCHIVED"]},
+          "revision": {"type":"integer","minimum":1,"maximum":9007199254740991},
+          "createdAt": {"type":"string","format":"date-time"},
+          "updatedAt": {"type":"string","format":"date-time"}
+        }
+      },
+      "Message": {
+        "type": "object",
+        "required": ["id","position","role","text","createdAt"],
+        "properties": {
+          "id": {"type":"string","format":"uuid"},
+          "position": {"type":"integer","minimum":1,"maximum":9007199254740991},
+          "role": {"type":"string","enum":["USER","ASSISTANT"]},
+          "text": {"type":"string"},
+          "createdAt": {"type":"string","format":"date-time"}
+        }
+      },
+      "UserMessage": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["text"],
+        "properties": {
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 16384,
+            "description": "Non-blank and at most 16384 UTF-8 bytes."
+          }
+        }
+      },
+      "Problem": {
+        "type": "object",
+        "required": ["type","title","status","detail","code","requestId"],
+        "properties": {
+          "type": {"type":"string","format":"uri"},
+          "title": {"type":"string"},
+          "status": {"type":"integer"},
+          "detail": {"type":"string"},
+          "code": {"type":"string"},
+          "requestId": {"type":"string","format":"uuid"}
+        }
+      }
+    }
+  }
+}

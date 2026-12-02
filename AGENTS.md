@@ -144,7 +144,7 @@ Phase 4.5 offline implementation and validation are complete for Identity code a
 
 Phase 4.6 offline implementation and validation cover service identity, delegation and protected caller contracts. The offline checks passed 57 Identity tests, four Python delegation checks and six foundation contract checks. Live mutual TLS, trust provisioning, durable replay and audit storage, and authenticated workflow acceptance remain gated. See [service delegation foundation](docs/service-delegation-foundation.md).
 
-Phase 5 is in progress. Phase 5.1 conversation domain and Phase 5.2 Assistant-owned JDBC persistence, migration source and deletion outbox are offline-validated. The build passed 15 Assistant tests and six foundation contract checks. Protected routes, live PostgreSQL and Kafka acceptance, and the integrated Assistant workflow remain open. See the [Assistant foundation](backend/assistant-conversation/README.md#phase-51-and-52).
+Phase 5.1 conversation domain and Phase 5.2 Assistant-owned JDBC persistence, migration source and deletion outbox were reviewed and synchronized. Phase 5.3 adds the offline REST controller, and Phase 5.4 adds an unbound scoped AI generation workflow and HTTPS caller contract. Production routes and the AI client remain disabled. Maintainer review, authenticated trust, PostgreSQL and Kafka acceptance, the Python generation endpoint and Phase 6 Groq integration remain open. See the [Assistant foundation](backend/assistant-conversation/README.md#phase-53-and-54).
 
 Track these confirmed open activities regardless of milestone numbering:
 

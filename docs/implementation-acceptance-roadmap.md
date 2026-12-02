@@ -93,6 +93,8 @@ Pair 4.1 with the offline transaction and audit design from 4.2. Pair 4.2 databa
 | --- | --- | --- |
 | 5.1 Conversation and message domain | Owner-scoped conversations, lifecycle, role-specific message authorization, bounded content, ordered history, pagination and idempotency contracts | Protected ingress and verified user/service context. Apply REST-01/03/04/05/07 at the implemented boundaries |
 | 5.2 Assistant-owned persistence and outbox | JDBC transactions, versioned PostgreSQL migration source, durable idempotency and content-free deletion invalidation outbox | Isolated Flyway, grants, rollback, replay, restore and concurrency checks under PG-01/02/03/04. Deliver and consume the outbox under KAF-01/03/04 and preserve outage and reconciliation gates |
+| 5.3 Assistant REST foundation | Owner-scoped conversation and message routes, bounded cursors, validated idempotent mutations and safe problem responses | Verified Identity/BFF ingress, cursor key provisioning, REST-01/03/04/05/07 and Assistant persistence acceptance |
+| 5.4 Assistant-to-AI communication | Versioned single-turn generation, scoped grant and mTLS transport contracts, bounded retry and atomic response deduplication | Protected Python receiver and durable grant and operation replay, live REST-02/03/06, disclosure race and fault acceptance, and Phase 6 provider integration |
 
 These milestones prepare the protected conversation slice. Live authorization, Kafka relay and consumer integration, AI generation and permanent-laptop workload acceptance remain open.
 
