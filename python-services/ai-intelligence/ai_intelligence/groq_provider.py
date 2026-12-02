@@ -10,7 +10,7 @@ import httpx
 from groq import APIConnectionError, APIError, APIStatusError, APITimeoutError, AsyncGroq
 
 from .prompts import context_cost, text_size
-from .provider import ProviderFailure, ProviderInput, ProviderOutput
+from .provider import ProviderFailure, ProviderInput, ProviderOutput, TokenUsage
 
 _ORIGIN = "https://api.groq.com"
 _PATH = "/openai/v1/chat/completions"
@@ -26,6 +26,7 @@ class ProviderSettings:
     max_completion_tokens: int = 512
     context_budget: int = 8192
     timeout: float = 5
+    max_attempts: int = 2
 
 
 class _BoundedStream(httpx.AsyncByteStream):
@@ -73,7 +74,7 @@ def create_provider(settings: ProviderSettings, *, environment: Mapping[str, str
         raise ProviderFailure(503, "PROVIDER_DISABLED")
     if (settings.model not in _MODELS or not 1 <= settings.max_completion_tokens <= 2048
             or not settings.max_completion_tokens + 256 < settings.context_budget <= 16_384
-            or not 0 < settings.timeout <= 6):
+            or not 0 < settings.timeout <= 6 or settings.max_attempts not in (1, 2)):
         raise ProviderFailure(503, "INVALID_PROVIDER_CONFIGURATION")
     env = os.environ if environment is None else environment
     key = env.get("GROQ_API_KEY", "")
@@ -114,23 +115,25 @@ class GroqProvider:
             raise ProviderFailure(503, "INVALID_PROVIDER_CONFIGURATION")
         try:
             async with asyncio.timeout(settings.timeout) as deadline:
-                for attempt in range(2):
+                for attempt in range(settings.max_attempts):
                     await authorize()
                     try:
                         return await self._send(request)
                     except APIStatusError as failure:
+                        if failure.status_code in (401, 403):
+                            raise ProviderFailure(503, "PROVIDER_AUTHENTICATION_FAILED") from None
                         if failure.status_code != 429:
                             raise ProviderFailure(503, "PROVIDER_UNAVAILABLE") from None
                         retry = self._retry_after(failure.response)
                         delay = None if retry is None else retry + random.uniform(0.02, 0.05)
-                        if attempt or delay is None or not self._fits(deadline, delay):
+                        if attempt + 1 >= settings.max_attempts or delay is None or not self._fits(deadline, delay):
                             raise ProviderFailure(429, "PROVIDER_RATE_LIMITED", retry) from None
                     except APIConnectionError as failure:
                         cause = failure.__cause__
                         if isinstance(cause, ProviderFailure):
                             raise cause from None
                         delay = random.uniform(0.05, 0.15)
-                        if (attempt or not isinstance(cause, (httpx.ConnectError, httpx.ConnectTimeout))
+                        if (attempt + 1 >= settings.max_attempts or not isinstance(cause, (httpx.ConnectError, httpx.ConnectTimeout))
                                 or not self._fits(deadline, delay)):
                             if isinstance(failure, APITimeoutError):
                                 raise ProviderFailure(504, "PROVIDER_TIMEOUT") from None
@@ -158,7 +161,15 @@ class GroqProvider:
                 or message.function_call):
             raise ProviderFailure(503, "INVALID_PROVIDER_RESPONSE")
         text_size(content)
-        return ProviderOutput(content)
+        usage = response.usage
+        return ProviderOutput(content, None if usage is None else TokenUsage(
+            self._token_count(usage.prompt_tokens), self._token_count(usage.completion_tokens),
+            self._token_count(usage.total_tokens),
+        ))
+
+    @staticmethod
+    def _token_count(value: int | None) -> int | None:
+        return value if type(value) is int and value >= 0 else None
 
     @staticmethod
     def _retry_after(response: httpx.Response) -> int | None:

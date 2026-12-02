@@ -16,8 +16,16 @@ class ProviderInput:
 
 
 @dataclass(frozen=True)
+class TokenUsage:
+    prompt_tokens: int | None
+    completion_tokens: int | None
+    total_tokens: int | None
+
+
+@dataclass(frozen=True)
 class ProviderOutput:
     text: str = field(repr=False)
+    usage: TokenUsage | None = None
 
 
 class ProviderFailure(Exception):

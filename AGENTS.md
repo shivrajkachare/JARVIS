@@ -179,4 +179,6 @@ Browser login and authenticated conversation offline checkpoint. Identity owns t
 
 Authenticated turn checkpoint. Assistant commits the user message before attempting generation, uses the committed message ID for deduplication, and rechecks disclosure and Identity authority before persisting replies. Protected runtime assembly remains explicit and disabled in shipped profiles. See the first authenticated conversation checkpoint for validation and live gates.
 
-The approved lightweight Java-to-Python HTTPS fixture passed all eight synthetic mTLS cases. The Identity PostgreSQL isolation preflight still rejects the workspace disposable path ACL. Live PostgreSQL, Kafka, provider and full browser-turn acceptance remain open.
+The approved lightweight Java-to-Python HTTPS fixture passed all eight synthetic mTLS cases. The Identity PostgreSQL isolation preflight still rejects the workspace disposable path ACL. Live PostgreSQL, authenticated Kafka and full browser-turn acceptance remain open.
+
+The maintainer passed isolated live Groq acceptance through the existing adapter with GPT-OSS 20B in 996 ms (91 prompt, 15 completion, 106 total tokens). Production provider and full browser-turn acceptance remain gated. See the first authenticated conversation checkpoint.

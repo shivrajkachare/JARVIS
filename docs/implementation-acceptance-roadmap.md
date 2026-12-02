@@ -186,6 +186,24 @@ For live acceptance, register the confidential OAuth client and exact HTTPS call
 
 **Current acceptance evidence.** Focused offline checks passed 34 Identity, 24 Assistant, 62 Python and 17 frontend tests. Frontend typecheck, lint and the production build passed. The approved lightweight Java-to-Python HTTPS fixture passed all eight cases against native loopback mTLS and controlled provider and journal fixtures. Startup samples were 1,669 and 1,681 MiB available and below the paging and commit limits. Minimum sampled runtime headroom was 1,564 MiB. Peak sampled Java and Python working sets were approximately 121 and 85 MiB. This supersedes the previous synthetic HTTPS startup blocker. The read-only Identity isolation guard exited 1 because the disposable path granted access outside the allowed principals. No database was provisioned. An approved private PostgreSQL root and live database validation remain required.
 
+**Groq provider smoke.** GPT-OSS 20B (openai/gpt-oss-20b) matches the adapter and is listed on the Free Plan. Groq publishes 30 RPM, 1,000 RPD, 8,000 TPM and 200,000 TPD as summary limits. Check the actual organization quota and the organization/project model permissions before using the project key. Chat Completions can temporarily retain prompt/output for reliability or abuse review, normally up to 30 days when applicable. Organization Data Controls offer Zero Data Retention. Inspect the account settings before approving disclosure. [Supported models](https://console.groq.com/docs/models) ? [Limits](https://console.groq.com/docs/rate-limits) ? [Model permissions](https://console.groq.com/docs/model-permissions) ? [Data controls](https://console.groq.com/docs/your-data)
+
+From a local interactive PowerShell terminal in D:/JARVIS/python-services/ai-intelligence, run the following only after approving one synthetic external disclosure. The hidden key prompt follows opt-in. Success reports elapsed milliseconds and available prompt/completion/total token counts. The request has a six-second budget, a 128-token completion cap and one attempt. The key is supplied in memory and the response content is omitted from the report.
+
+~~~powershell
+.\.venv\Scripts\python.exe -B -m ai_intelligence.groq_smoke --allow-external-api-call
+~~~
+
+**Identity PostgreSQL isolation readiness.** Keep the existing project-specific destination D:/JARVIS/backend/identity-security/target/identity-postgres-acceptance. It is absent, and the current parent ACL prevents preflight. The next maintainer approvals are limited to (1) having the maintainer and laptop owner verify the intended non-admin runner and trusted control of the full ancestor chain, using an eligible checkout if necessary, and (2) creating that exact empty root atomically with the runner as owner and a protected inheritable ACL granting only the runner, SYSTEM and Administrators access. Confirm no untrusted principal can replace the root or an ancestor. Leave shared ancestors and existing PostgreSQL locations alone. The process-scoped RemoteSigned invocation reached the existing read-only guard; expected success is exit 0 with private empty root and proposed listener ports verified. Separate approval is required for credentials, startup, migrations, failure injection, backup/restore and cleanup.
+
+From D:/JARVIS in Windows PowerShell, the read-only check is:
+
+~~~powershell
+powershell.exe -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File D:\JARVIS\scripts\Test-IdentityPostgresIsolation.ps1
+~~~
+
+The new offline AI suite passed 71 tests. Mock HTTP fixtures exercised one-attempt success, usage reporting, authentication failures, rate limits, timeouts, connection failures and malformed replies. The CLI without opt-in exited 2 before credential entry. The PostgreSQL guard ran and exited 1 on the parent ACL. The maintainer subsequently ran the manual smoke and reported PASS for openai/gpt-oss-20b in 996 ms, with 91 prompt, 15 completion and 106 total tokens. Isolated live Groq provider acceptance passed for the synthetic request. Full browser-to-provider acceptance remains open.
+
 ## Phase 12 Job application and professional networking assistance
 
 Evaluate Naukri.com and LinkedIn. Use scheduled job discovery, job matching, truthful resume tailoring and application preparation to support user-approved applications. Add recruiter and relevant contact discovery, personalized connection invitation drafts and referral-request assistance. Track duplicate applications, submissions, invitations, referrals, responses and interviews. Report daily discoveries, activity and follow-ups.
