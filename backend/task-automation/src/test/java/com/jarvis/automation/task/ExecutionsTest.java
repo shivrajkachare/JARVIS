@@ -30,7 +30,8 @@ class ExecutionsTest {
         @Override public ZoneId getZone() { return ZoneOffset.UTC; }
         @Override public Clock withZone(ZoneId zone) { return Clock.fixed(now, zone); }
     };
-    private final Executions service = new Executions(store, (task, actor, phase) -> worker.equals(actor), clock);
+    private final Executions service = new Executions(store,
+            (task, actor, phase) -> phase == Phase.RECONCILE ? owner.equals(actor) : worker.equals(actor), clock);
 
     @Test void sameRunProducesOneOutboxRecordAndOneClaim() throws Exception {
         var run = UUID.randomUUID();
@@ -44,6 +45,10 @@ class ExecutionsTest {
             assertNotEquals(first.get(2, TimeUnit.SECONDS) == null, second.get(2, TimeUnit.SECONDS) == null);
         }
         assertEquals(List.of("QUEUED", "CLAIMED"), store.audit);
+        assertEquals(owner, store.auditActors.get("QUEUED"));
+        assertEquals(worker, store.auditActors.get("CLAIMED"));
+        assertEquals("OWNER", store.auditTypes.get("QUEUED"));
+        assertEquals("WORKER", store.auditTypes.get("CLAIMED"));
     }
 
     @Test void expiryRevocationAndStaleRevisionAllDenyClaims() {
@@ -73,9 +78,13 @@ class ExecutionsTest {
         assertEquals(Result.REJECTED, service.report(worker, taskId, wrongCause));
         assertEquals(Result.APPLIED, service.report(worker, taskId, event));
         assertThrows(Tasks.Failure.class, () -> queue(UUID.randomUUID()));
+        assertThrows(Tasks.Failure.class, () -> service.reconcile(worker, attempt.id(), DesktopEvents.Outcome.SUCCEEDED));
+        assertEquals(State.UNCERTAIN, store.attempts.get(attempt.id()).state());
         service.reconcile(owner, attempt.id(), DesktopEvents.Outcome.SUCCEEDED);
         assertEquals(Result.DUPLICATE, service.report(worker, taskId, event));
         assertEquals(State.SUCCEEDED, store.attempts.get(attempt.id()).state());
+        assertEquals(owner, store.auditActors.get("RECONCILED"));
+        assertEquals("OWNER", store.auditTypes.get("RECONCILED"));
         assertNull(service.claim(attempt.id(), worker));
     }
 
@@ -98,6 +107,8 @@ class ExecutionsTest {
         now = expired.expiresAt();
         service.expire(expired.id());
         assertEquals(State.UNCERTAIN, store.attempts.get(expired.id()).state());
+        assertEquals("SERVICE", store.auditTypes.get("LEASE_EXPIRED"));
+        assertNull(store.auditActors.get("LEASE_EXPIRED"));
         assertEquals(Result.REJECTED, service.report(worker, taskId,
                 report(expired, DesktopEvents.Outcome.SUCCEEDED, "COMPLETED")));
     }
@@ -145,6 +156,8 @@ class ExecutionsTest {
         private Map<UUID,Attempt> attempts = new HashMap<>();
         private List<DesktopEvents.Request> events = new ArrayList<>();
         private final List<String> audit = new ArrayList<>();
+        private final Map<String,UUID> auditActors = new HashMap<>();
+        private final Map<String,String> auditTypes = new HashMap<>();
         private final Map<String,Seen> results = new HashMap<>();
         private Tasks.State current = Tasks.State.APPROVED;
         private long revision = 1;
@@ -153,8 +166,17 @@ class ExecutionsTest {
         @Override public synchronized <T> T transact(Function<Work,T> operation) {
             var before = new HashMap<>(attempts);
             var beforeEvents = new ArrayList<>(events);
+            var beforeAudit = new ArrayList<>(audit);
+            var beforeActors = new HashMap<>(auditActors);
+            var beforeTypes = new HashMap<>(auditTypes);
+            var beforeResults = new HashMap<>(results);
             try { return operation.apply(this); }
-            catch (RuntimeException failure) { attempts = before; events = beforeEvents; throw failure; }
+            catch (RuntimeException failure) {
+                attempts = before; events = beforeEvents; audit.clear(); audit.addAll(beforeAudit);
+                auditActors.clear(); auditActors.putAll(beforeActors); results.clear(); results.putAll(beforeResults);
+                auditTypes.clear(); auditTypes.putAll(beforeTypes);
+                throw failure;
+            }
         }
         @Override public Tasks.Task task(UUID subject, UUID task) {
             return new Tasks.Task(task, subject, new Tasks.Revision(revision, new Tasks.Action(
@@ -170,9 +192,11 @@ class ExecutionsTest {
         @Override public void insert(Attempt a) { attempts.put(a.id(), a); }
         @Override public void update(Attempt a) { attempts.put(a.id(), a); }
         @Override public void outbox(DesktopEvents.Request event) { events.add(event); }
-        @Override public void audit(Attempt a, Instant at, String event) {
+        @Override public void audit(Attempt a, Instant at, String event, String actorType, UUID actorId) {
             if (failAudit) throw Tasks.fail(Tasks.Error.UNAVAILABLE);
             audit.add(event);
+            auditActors.put(event, actorId);
+            auditTypes.put(event, actorType);
         }
         @Override public Inbox reserveResult(Seen seen, boolean eligible) {
             var prior = results.get(seen.report().eventId());

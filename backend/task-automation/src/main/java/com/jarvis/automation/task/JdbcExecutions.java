@@ -119,11 +119,12 @@ final class JdbcExecutions implements Executions.Store, ExecutionRelay.Store {
                     """, event.eventId(), event.task(), JSON.writeValueAsString(event.envelope()), time(event.occurredAt())));
         }
 
-        @Override public void audit(Attempt a, Instant at, String operation) {
+        @Override public void audit(Attempt a, Instant at, String operation, String actorType, UUID actorId) {
             expect(jdbc.update("""
-                    INSERT INTO task_automation.execution_audit (event_id,attempt_id,state,operation,occurred_at)
-                    VALUES (?,?,?,?,?)
-                    """, UUID.randomUUID(), a.id(), a.state().name(), operation, time(at)));
+                    INSERT INTO task_automation.execution_audit
+                      (event_id,attempt_id,state,operation,actor_type,actor_id,occurred_at)
+                    VALUES (?,?,?,?,?,?,?)
+                    """, UUID.randomUUID(), a.id(), a.state().name(), operation, actorType, actorId, time(at)));
         }
 
         @Override public Inbox reserveResult(Seen seen, boolean eligible) {

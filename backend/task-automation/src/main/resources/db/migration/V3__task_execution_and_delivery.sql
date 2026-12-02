@@ -23,7 +23,10 @@ CREATE TABLE task_automation.execution_audit (
     state varchar(12) NOT NULL,
     operation varchar(24) NOT NULL CHECK (operation IN
         ('QUEUED','CLAIMED','REFUSED','REPORTED','LEASE_EXPIRED','RECONCILED')),
-    occurred_at timestamptz NOT NULL
+    actor_type varchar(12) NOT NULL CHECK (actor_type IN ('OWNER','WORKER','SERVICE')),
+    actor_id uuid,
+    occurred_at timestamptz NOT NULL,
+    CHECK ((actor_type = 'SERVICE') = (actor_id IS NULL))
 );
 
 CREATE TABLE task_automation.execution_result_inbox (

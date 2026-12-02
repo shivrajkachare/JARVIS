@@ -39,7 +39,7 @@ final class Executions {
             void insert(Attempt attempt);
             void update(Attempt attempt);
             void outbox(DesktopEvents.Request event);
-            void audit(Attempt attempt, Instant at, String operation);
+            void audit(Attempt attempt, Instant at, String operation, String actorType, UUID actorId);
             Inbox reserveResult(Seen seen, boolean eligible);
         }
     }
@@ -75,7 +75,7 @@ final class Executions {
                     State.QUEUED, null);
             work.insert(queued);
             work.outbox(new DesktopEvents.Request(queued.event(), at, taskId, revision, queued.id(), worker, run));
-            work.audit(queued, at, "QUEUED");
+            work.audit(queued, at, "QUEUED", "OWNER", owner);
             return queued;
         });
     }
@@ -90,10 +90,10 @@ final class Executions {
                     && permitted(task, verifiedWorker, Phase.CLAIM);
             var at = now();
             if (!at.isBefore(attempt.expiresAt()) || !fresh || Tasks.effectiveState(task, at) != Tasks.State.APPROVED) {
-                change(work, attempt.state(State.REFUSED, "AUTHORITY_DENIED"), at, "REFUSED");
+                change(work, attempt.state(State.REFUSED, "AUTHORITY_DENIED"), at, "REFUSED", "WORKER", verifiedWorker);
                 return null;
             }
-            change(work, attempt.state(State.CLAIMED, null), at, "CLAIMED");
+            change(work, attempt.state(State.CLAIMED, null), at, "CLAIMED", "WORKER", verifiedWorker);
             return new Claim(id, task.revision(), attempt.expiresAt());
         });
     }
@@ -115,7 +115,7 @@ final class Executions {
             if (inbox == Inbox.DUPLICATE) return Result.DUPLICATE;
             if (inbox != Inbox.NEW) return Result.REJECTED;
             if (attempt.state() == next) return Result.DUPLICATE;
-            change(work, attempt.state(next, report.code()), now(), "REPORTED");
+            change(work, attempt.state(next, report.code()), now(), "REPORTED", "WORKER", verifiedWorker);
             return Result.APPLIED;
         });
     }
@@ -127,9 +127,9 @@ final class Executions {
             var at = now();
             if (at.isBefore(attempt.expiresAt())) return null;
             if (attempt.state() == State.CLAIMED) {
-                change(work, attempt.state(State.UNCERTAIN, "EXTERNAL_EFFECT_UNCONFIRMED"), at, "LEASE_EXPIRED");
+                change(work, attempt.state(State.UNCERTAIN, "EXTERNAL_EFFECT_UNCONFIRMED"), at, "LEASE_EXPIRED", "SERVICE", null);
             } else if (attempt.state() == State.QUEUED) {
-                change(work, attempt.state(State.EXPIRED, "CLAIM_NOT_STARTED"), at, "LEASE_EXPIRED");
+                change(work, attempt.state(State.EXPIRED, "CLAIM_NOT_STARTED"), at, "LEASE_EXPIRED", "SERVICE", null);
             }
             return null;
         });
@@ -143,9 +143,9 @@ final class Executions {
             var attempt = work.lock(id);
             if (attempt == null || !owner.equals(attempt.owner())) throw fail(Error.NOT_FOUND);
             var task = work.task(owner, attempt.task());
-            if (task == null || !permitted(task, attempt.worker(), Phase.RECONCILE)) throw fail(Error.DENIED);
+            if (task == null || !permitted(task, owner, Phase.RECONCILE)) throw fail(Error.DENIED);
             if (attempt.state() != State.UNCERTAIN) throw fail(Error.CONFLICT);
-            change(work, attempt.state(State.valueOf(confirmed.name()), "RECONCILED"), now(), "RECONCILED");
+            change(work, attempt.state(State.valueOf(confirmed.name()), "RECONCILED"), now(), "RECONCILED", "OWNER", owner);
             return null;
         });
     }
@@ -165,9 +165,9 @@ final class Executions {
         }
     }
 
-    private static void change(Store.Work work, Attempt attempt, Instant at, String operation) {
+    private static void change(Store.Work work, Attempt attempt, Instant at, String operation, String actorType, UUID actorId) {
         work.update(attempt);
-        work.audit(attempt, at, operation);
+        work.audit(attempt, at, operation, actorType, actorId);
     }
 
     private Instant now() { return clock.instant().truncatedTo(ChronoUnit.MICROS); }
