@@ -95,8 +95,12 @@ Pair 4.1 with the offline transaction and audit design from 4.2. Pair 4.2 databa
 | 5.2 Assistant-owned persistence and outbox | JDBC transactions, versioned PostgreSQL migration source, durable idempotency and content-free deletion invalidation outbox | Isolated Flyway, grants, rollback, replay, restore and concurrency checks under PG-01/02/03/04. Deliver and consume the outbox under KAF-01/03/04 and preserve outage and reconciliation gates |
 | 5.3 Assistant REST foundation | Owner-scoped conversation and message routes, bounded cursors, validated idempotent mutations and safe problem responses | Verified Identity/BFF ingress, cursor key provisioning, REST-01/03/04/05/07 and Assistant persistence acceptance |
 | 5.4 Assistant-to-AI communication | Versioned single-turn generation, scoped grant and mTLS transport contracts, bounded retry and atomic response deduplication | Protected Python receiver and durable grant and operation replay, live REST-02/03/06, disclosure race and fault acceptance, and Phase 6 provider integration |
+| 5.5 Kafka outbox relay | Leased and fenced claims, acknowledged publication, bounded retry and producer-side quarantine in Assistant-owned storage | Apply V3 in isolated PostgreSQL, verify real concurrency and recovery, then exercise authenticated Kafka delivery, consumer deduplication and reconciliation under KAF-01–06 as applicable |
+| 5.6 Offline conversation workflow | Verified-principal REST fixture through persisted turn, controlled AI HTTP application boundary, canonical reply and deletion outbox | Deploy the protected Python receiver and provider adapter in Phase 6. Complete authenticated REST, PostgreSQL, Kafka, disclosure and permanent-host acceptance |
 
-These milestones prepare the protected conversation slice. Live authorization, Kafka relay and consumer integration, AI generation and permanent-laptop workload acceptance remain open.
+These milestones prepare the protected conversation slice. Live authorization, Kafka delivery and consumer integration, provider generation and permanent-laptop workload acceptance remain open.
+
+Offline validation for 5.5–5.6 passed 35 Assistant tests, four delegation checks and six foundation checks. The seven relay/JDBC fixture tests include the Spring Kafka producer double. Four workflow tests cover verified ingress, canonical persistence, generation failures and deletion invalidation. [Assistant validation and Phase 6 prerequisites](../backend/assistant-conversation/README.md#phase-55-and-56)
 
 ## Maintainer decisions and risks
 

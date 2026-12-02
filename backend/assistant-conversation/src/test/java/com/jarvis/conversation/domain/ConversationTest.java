@@ -164,6 +164,8 @@ class ConversationTest {
         private boolean rejectEvent;
         private boolean loseCommit;
 
+        synchronized List<ConversationInvalidation> committedEvents() { return List.copyOf(events); }
+
         @Override
         public synchronized <T> T transact(Function<Work, T> operation) {
             var previousConversations = new HashMap<>(conversations);

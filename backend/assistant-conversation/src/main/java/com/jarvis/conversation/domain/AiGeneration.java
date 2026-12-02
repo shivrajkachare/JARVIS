@@ -78,7 +78,7 @@ final class AiGeneration {
             } catch (RuntimeException failure) {
                 throw new Conversations.Failure(Conversations.Error.UNAVAILABLE);
             }
-            if (grant == null || grant.length() > 8192
+            if (grant == null || grant.length() > 4096
                     || !grant.matches("[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+")) {
                 throw new Conversations.Failure(Conversations.Error.DENIED);
             }

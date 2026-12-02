@@ -35,13 +35,17 @@ class AiGenerationTest {
     private final UUID correlation = UUID.randomUUID();
     private final List<AiGeneration.Scope> scopes = new ArrayList<>();
     private boolean allow = true;
+    private String grantOverride;
     private Runnable duringIssue = () -> {};
     private final AiGeneration.Authority authority = new AiGeneration.Authority() {
         @Override public synchronized String issue(AiGeneration.Scope scope, Duration remaining) {
             assertTrue(remaining.compareTo(Duration.ofSeconds(3)) <= 0);
             scopes.add(scope);
             duringIssue.run();
-            return allow ? "offline.fixture." + scopes.size() : null;
+            if (!allow) {
+                return null;
+            }
+            return grantOverride == null ? "offline.fixture." + scopes.size() : grantOverride;
         }
         @Override public boolean mayComplete(AiGeneration.Scope scope) { return allow; }
     };
@@ -86,6 +90,11 @@ class AiGenerationTest {
                 () -> generate(workflow)).code);
         assertTrue(calls.isEmpty());
         allow = true;
+        grantOverride = "a".repeat(4093) + ".b.c";
+        assertEquals(Conversations.Error.DENIED, assertThrows(Conversations.Failure.class,
+                () -> generate(workflow)).code);
+        assertTrue(calls.isEmpty());
+        grantOverride = null;
         assertEquals(AiGeneration.Error.UPSTREAM_TIMEOUT, assertThrows(AiGeneration.Failure.class,
                 () -> generate(workflow)).code);
         assertEquals(1, calls.size());

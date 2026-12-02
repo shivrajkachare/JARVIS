@@ -37,11 +37,15 @@ final class JdbcConversationStore implements ConversationStore {
     }
 
     static JdbcConversationStore using(DataSource source) {
+        return new JdbcConversationStore(new JdbcTemplate(source), transactions(source));
+    }
+
+    static TransactionOperations transactions(DataSource source) {
         var tx = new TransactionTemplate(new JdbcTransactionManager(source));
         tx.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
         tx.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
         tx.setTimeout(5);
-        return new JdbcConversationStore(new JdbcTemplate(source), tx);
+        return tx;
     }
 
     @Override
