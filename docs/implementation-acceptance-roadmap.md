@@ -140,6 +140,19 @@ After preflight, run `IdentityPostgresIT` against the documented V1 target first
 3. Approve test-key custody and operator procedures, account bootstrap and recovery, exact token lifetimes and policies, client registration and audit retention. Confirm cross-runtime authenticated peer visibility before choosing the deployment approach.
 4. Keep the profile closed where trust, fresh authorization, owned state or audit cannot be verified. Resource pressure, migration compatibility and ambiguous restores remain unresolved. A restored state or lost response must not revive expired credentials, stale memory or uncertain effects. Final application acceptance also requires feature-specific permission and adapter validation before real actions.
 
+## Phase 11 Basic web interface
+
+This phase advances independently from live service integration. The client is a Next.js App Router application and remains a same-origin server-side BFF boundary; frontend checks never substitute for Identity or Assistant authorization.
+
+| Milestone | Offline scope | Acceptance still required |
+| --- | --- | --- |
+| 11.1 Frontend foundation | Strict TypeScript, pinned dependencies and lockfile, app structure, server-only mode configuration, lightweight API adapter and fail-closed BFF route | Review dependency supply chain, production configuration, security headers and deployment profile |
+| 11.2 Basic JARVIS interface | Responsive dark chat shell, accessible navigation, history, empty/loading/error states and composer | Browser accessibility, responsive and cross-browser checks on supported hosts |
+| 11.3 Fixture conversation flow | Synthetic in-memory conversation selection and deterministic labeled sample replies; no external provider or persistence | Keep fixture and authenticated modes distinct. Verify no fixture behavior or sample data leaks into production mode |
+| 11.4 Authenticated BFF integration | Not started | Requires Identity OAuth/PKCE client registration, protected callback/session cookies, CSRF defenses, verified BFF service identity and scoped caller assertion, direct trusted TLS peer extraction, durable replay/audit, protected Assistant ingress and accepted owned databases. Verify Java-to-Python HTTPS, authenticated Kafka deletion invalidation and provider approval for the full conversation workflow |
+
+Phase 11.1–11.3 are implemented offline. Strict TypeScript, ESLint and four Node tests passed after final review. The earlier production build passed; repeated severe paging deferred the updated build. The current client has no real authentication, backend forwarding, durable browser storage, or live AI integration. Missing/unknown mode disables messaging; fixture mode is limited to non-production; explicitly configured backend mode returns a safe `503` until 11.4 acceptance. The homepage resolves mode at request time and is uncached. See [frontend README](../frontend/README.md).
+
 ## Phase 12 Job application and professional networking assistance
 
 Evaluate Naukri.com and LinkedIn. Use scheduled job discovery, job matching, truthful resume tailoring and application preparation to support user-approved applications. Add recruiter and relevant contact discovery, personalized connection invitation drafts and referral-request assistance. Track duplicate applications, submissions, invitations, referrals, responses and interviews. Report daily discoveries, activity and follow-ups.
