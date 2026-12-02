@@ -1,6 +1,6 @@
 """Offline TLS and delegation policy shared by AI and Voice adapters.
 
-The transport supplies its own verified SSLSocket and the JOSE adapter
+The transport supplies its own verified TLS peer and the JOSE adapter
 supplies signature-verified claims. No ASGI headers cross either boundary.
 """
 
@@ -16,6 +16,7 @@ _UUID4 = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-
 _IDENTIFIER = re.compile(r"[a-z][a-z0-9._-]{0,79}")
 _COMPACT = re.compile(r"[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+")
 _TYPE = "jarvis-delegation+jwt"
+TlsPeer = ssl.SSLSocket | ssl.SSLObject
 
 
 @dataclass(frozen=True)
@@ -42,9 +43,9 @@ def tls_context(*, server: bool, ca_file: str, certificate: str, private_key: st
     return context
 
 
-def verified_peer(socket: ssl.SSLSocket, identity: str, now: float) -> tuple[str, float]:
+def verified_peer(socket: TlsPeer, identity: str, now: float) -> tuple[str, float]:
     """Check the exact client SAN on a direct server-side TLS connection."""
-    if not (isinstance(socket, ssl.SSLSocket) and socket.server_side
+    if not (isinstance(socket, (ssl.SSLSocket, ssl.SSLObject)) and socket.server_side
             and socket.context.verify_mode == ssl.CERT_REQUIRED
             and socket.version() in {"TLSv1.2", "TLSv1.3"}):
         raise ValueError("Unverified service peer")
@@ -62,7 +63,7 @@ def verified_peer(socket: ssl.SSLSocket, identity: str, now: float) -> tuple[str
 
 
 def verify_grant(
-    socket: ssl.SSLSocket,
+    socket: TlsPeer,
     compact: str,
     *,
     issuer: str,
@@ -111,7 +112,7 @@ def verify_grant(
 
 
 def authorize(
-    socket: ssl.SSLSocket,
+    socket: TlsPeer,
     compact: str,
     *,
     issuer: str,
