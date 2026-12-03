@@ -1,0 +1,17 @@
+{
+  "request": {
+    "schemaVersion": 1,
+    "opportunityId": "00000000-0000-4000-8000-000000000001",
+    "revision": 3,
+    "profileId": "00000000-0000-4000-8000-000000000002",
+    "kind": "APPLICATION",
+    "recipientId": null,
+    "employer": "Example Labs",
+    "title": "Platform Engineer",
+    "requiredSkills": ["java", "python"]
+  },
+  "profileVersion": "00000000-0000-4000-8000-000000000003",
+  "evidenceBySkill": {"java": "00000000-0000-4000-8000-000000000004"},
+  "missingSkills": ["python"],
+  "body": "I would like to apply for the Platform Engineer role at Example Labs. My relevant skills include java."
+}
