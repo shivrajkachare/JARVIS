@@ -8,10 +8,13 @@ param(
     [Parameter(Mandatory, ParameterSetName='Retained')]
     [Parameter(Mandatory, ParameterSetName='NeverStarted')][guid]$RetainedMarker,
     [Parameter(Mandatory, ParameterSetName='Retained')][ValidateRange(1,2147483647)][int]$RetainedPid,
+    [Parameter(ParameterSetName='Retained')][switch]$ArchiveRetained,
+    [Parameter(ParameterSetName='Retained')][switch]$VerifyArchivedRetained,
     [Parameter(Mandatory, ParameterSetName='NeverStarted')][string]$VerifyNeverStartedRoot,
     [Parameter(ParameterSetName='NeverStarted')][switch]$ArchiveNeverStarted,
     [Parameter(ParameterSetName='NeverStarted')][switch]$VerifyArchivedNeverStarted,
-    [Parameter(ParameterSetName='NeverStarted')][switch]$CreateAfterArchive,
+    [Parameter(ParameterSetName='NeverStarted')]
+    [Parameter(ParameterSetName='Retained')][switch]$CreateAfterArchive,
     [Parameter(Mandatory, ParameterSetName='Offline')][switch]$ValidateOffline
 )
 
@@ -760,35 +763,49 @@ function New-ProtectedDirectory($Path, $Security) {
     [void][IO.Directory]::CreateDirectory($Path,$Security)
 }
 
-function Invoke-NeverStartedRecovery($Run, [string]$Revision, [string]$ExactRoot, [guid]$Marker, [string]$Action) {
+function Invoke-RetainedRecovery($Run, [string]$Revision, [string]$ExactRoot, [guid]$Marker,
+    [string]$Action, $PreviousPid) {
     if ($ExactRoot -cne $Run.Root -or $Marker -in @([guid]::Empty,
         [guid]'3d98219f-8949-4504-b56e-6625ab60efad', [guid]'df702b55-1b03-4617-9759-1e21ccfd04d3')) {
-        throw 'never-started-root-or-marker-invalid'
+        throw 'retained-root-or-marker-invalid'
     }
     $archive = "$ExactRoot-retained-$Marker"
+    if ($Action -eq 'verify') {
+        Verify-RetainedRun $Run $Revision $ExactRoot $Marker $PreviousPid
+        return
+    }
     if ($Action -in 'verify-archive','create') {
         $Run.Root = $archive
         $Run.Data = Join-Path $archive data
-        Verify-RetainedRun $Run $Revision $archive $Marker $null
+        Verify-RetainedRun $Run $Revision $archive $Marker $PreviousPid
         if ($Action -eq 'verify-archive') { return }
         $security = Get-Acl -LiteralPath $archive
         if (Test-Path -LiteralPath $ExactRoot) { throw 'fresh-root-already-exists' }
     } else {
-        if (Test-Path -LiteralPath $archive) { throw 'never-started-archive-collision' }
-        Verify-RetainedRun $Run $Revision $ExactRoot $Marker $null
-        if ($Action -eq 'verify') { return }
-        if ($Action -ne 'archive') { throw 'never-started-action-invalid' }
+        if (Test-Path -LiteralPath $archive) { throw 'retained-archive-collision' }
+        if ($Action -ne 'archive') { throw 'retained-action-invalid' }
+        Verify-RetainedRun $Run $Revision $ExactRoot $Marker $PreviousPid
         $security = Get-Acl -LiteralPath $ExactRoot
         Move-RetainedDirectory $ExactRoot $archive
         Write-Host "ARCHIVED initialized run=$Marker"
-        Assert-Private $archive $Run.Sid -Protected
         if ((Get-Acl -LiteralPath $archive).Sddl -cne $security.Sddl) { throw 'archive-acl-changed' }
+        $archiveRun = $Run.Clone()
+        $archiveRun.Root = $archive
+        $archiveRun.Data = Join-Path $archive data
+        Verify-RetainedRun $archiveRun $Revision $archive $Marker $PreviousPid
     }
     New-ProtectedDirectory $ExactRoot $security
     Assert-Private $ExactRoot $Run.Sid -Protected
     if ((Get-Acl -LiteralPath $ExactRoot).Sddl -cne $security.Sddl -or
         (Get-ChildItem -LiteralPath $ExactRoot -Force)) { throw 'fresh-root-verification-failed' }
     Write-Host "PASS fresh protected root prepared from run=$Marker"
+}
+
+function Invoke-NeverStartedRecovery($Run, [string]$Revision, [string]$ExactRoot, [guid]$Marker, [string]$Action) {
+    if ($Action -in 'verify','archive' -and (Test-Path -LiteralPath "$ExactRoot-retained-$Marker")) {
+        throw 'never-started-archive-collision'
+    }
+    Invoke-RetainedRecovery $Run $Revision $ExactRoot $Marker $Action $null
 }
 
 function Stop-Cluster($Run) {
@@ -970,9 +987,83 @@ function Test-Authentication($Run) {
         Sql $Run $Run.Db $probe[1] $probe[3] -ExpectedState $probe[2] -AssumeOwner:($probe[1] -eq 'migrate')
         Write-Host "PASS $($probe[0])"
     }
-    if (!$before -or (Snapshot $Run $Run.Db) -cne $before) { throw 'negative-probes-changed-state' }
+    Assert-SnapshotEqual $before (Snapshot $Run $Run.Db) 'negative-probes'
     Write-Host 'PASS authentication, authorization and constraints'
 }
+function Read-JdbcReport([string]$Path, [datetime]$Started, [string[]]$Expected, [string]$RunId) {
+    if (!(Test-Path -LiteralPath $Path -PathType Leaf)) { throw 'jdbc-report-missing' }
+    $file = Get-Item -LiteralPath $Path -Force
+    if ($file.LastWriteTimeUtc -lt $Started) { throw 'jdbc-report-stale' }
+    if ($file.Length -gt 2097152 -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw 'jdbc-report-invalid'
+    }
+    $settings = New-Object Xml.XmlReaderSettings
+    $settings.DtdProcessing = [Xml.DtdProcessing]::Prohibit
+    $settings.MaxCharactersInDocument = 2097152
+    try {
+        $reader = [Xml.XmlReader]::Create($Path,$settings)
+        try {
+            $doc = New-Object Xml.XmlDocument
+            $doc.XmlResolver = $null
+            $doc.Load($reader)
+        } finally { $reader.Dispose() }
+    } catch { throw 'jdbc-report-invalid' }
+    $suite = $doc.DocumentElement
+    if ($suite.LocalName -cne 'testsuite' -or $suite.GetAttribute('name') -cne 'com.jarvis.identity.domain.IdentityPostgresIT') {
+        throw 'jdbc-report-invalid'
+    }
+    $failed = 0
+    $errors = 0
+    $skipped = 0
+    $outageSkipped = $false
+    $seen = @()
+    foreach ($test in $suite.SelectNodes('testcase')) {
+        $name = $test.GetAttribute('name')
+        if (($name -cnotin $Expected -and $name -cnotin @('initializationError','IdentityPostgresIT')) -or
+            $name -cin $seen -or $test.GetAttribute('classname') -cne 'com.jarvis.identity.domain.IdentityPostgresIT') {
+            throw 'jdbc-report-invalid'
+        }
+        $seen += $name
+        $outcomes = $test.SelectNodes('failure|error|skipped')
+        if ($outcomes.Count -gt 1) { throw 'jdbc-report-invalid' }
+        if (!$outcomes.Count) { continue }
+        $detail = $outcomes[0]
+        switch ($detail.LocalName) {
+            'failure' { $failed++ }
+            'error' { $errors++ }
+            'skipped' {
+                $skipped++
+                if ($name -ceq 'outageConnectionFailsWithinDeadline') { $outageSkipped = $true }
+                continue
+            }
+        }
+        $type = $detail.GetAttribute('type')
+        $category = switch -CaseSensitive ($type) {
+            'org.opentest4j.AssertionFailedError' { 'assertion' }
+            'java.lang.IllegalStateException' { 'domain-state' }
+            'org.springframework.dao.DataAccessResourceFailureException' { 'jdbc-resource' }
+            'org.springframework.transaction.TransactionSystemException' { 'transaction' }
+            'java.util.concurrent.ExecutionException' { 'worker' }
+            'java.util.concurrent.TimeoutException' { 'timeout' }
+            default { 'other' }
+        }
+        if ($detail.LocalName -eq 'skipped') { continue }
+        $frames = [regex]::Matches($detail.InnerText,
+            '(?m)^\s*at com\.jarvis\.identity\.domain\.[^\r\n(]+\((IdentityPostgresIT|IdentityPersistence|AccessPolicy|IdentityAccount|JdbcIdentityStore)\.java:(\d{1,5})\)') |
+            Select-Object -First 5 | ForEach-Object { "$($_.Groups[1].Value).java:$($_.Groups[2].Value)" }
+        Write-Host "JDBC run=$RunId report_utc=$($file.LastWriteTimeUtc.ToString('o')) test=$name result=$($detail.LocalName) category=$category frames=$($frames -join ',')"
+    }
+    if ($failed -or $errors) { return $false }
+    $wantedSkipped = if ($Expected.Count -eq 1) { 0 } else { 1 }
+    if ($seen.Count -ne $Expected.Count -or (Compare-Object $Expected $seen -CaseSensitive) -or
+        $skipped -ne $wantedSkipped -or ($wantedSkipped -eq 1 -and !$outageSkipped) -or
+        $suite.GetAttribute('tests') -cne [string]$Expected.Count -or $suite.GetAttribute('failures') -cne '0' -or
+        $suite.GetAttribute('errors') -cne '0' -or $suite.GetAttribute('skipped') -cne [string]$wantedSkipped) {
+        throw 'jdbc-test-summary-mismatch'
+    }
+    $true
+}
+
 function Invoke-Jdbc($Run, [switch]$Outage) {
     $variables = @{ JARVIS_IDENTITY_TEST_APP_PASSWORD=$Run.Passwords.app
         JARVIS_IDENTITY_TEST_OBSERVER_PASSWORD=$Run.Passwords.observer }
@@ -981,26 +1072,43 @@ function Invoke-Jdbc($Run, [switch]$Outage) {
             if ($Run.Lifecycle -ne 'stopped-verified') { throw 'outage-prerequisite-missing' }
             Assert-Stopped $Run
             $test = 'IdentityPostgresIT#outageConnectionFailsWithinDeadline'
+            $expected = @('outageConnectionFailsWithinDeadline')
             $seconds = 60
         } else {
             Assert-Resources $Run
             Assert-Running $Run
             Measure-Postmaster $Run idle-before-jdbc
             $test = 'IdentityPostgresIT'
+            $expected = @('outageConnectionFailsWithinDeadline','connectionInterruptionRollsBackStateAndRequiredAudit',
+                'lostCommitAcknowledgementReconcilesWithoutRetry','actorDisableSerializesWithGrantAndLaterGrantIsDenied',
+                'jdbcLifecycleHasExactlyOneAuditPerAcceptedChange','duplicateProvisionAndGrantHaveAUniqueWinner',
+                'disablingTargetSerializesWithGrantAndDisabledActorLosesAuthority',
+                'auditRejectionRollsBackProvisionActivationGrantAndDisable',
+                'runtimeCannotReadAuditOrWriteCatalogAndConstraintsRejectInvalidRows')
             $seconds = 300
         }
         $outageFlag = $Outage.IsPresent.ToString().ToLowerInvariant()
+        $reportDir = Join-Path $Run.Root "jdbc-$([guid]::NewGuid())"
+        New-Item -ItemType Directory -Path $reportDir | Out-Null
+        Assert-Private $reportDir $Run.Sid
+        $report = Join-Path $reportDir 'TEST-com.jarvis.identity.domain.IdentityPostgresIT.xml'
         $arguments = @('-DforkCount=0',"-Dtest=$test",'-Djarvis.identity.acceptance=true',
-            "-Djarvis.identity.acceptance.outage=$outageFlag",'test')
-        $output = Checked $Run 'Identity JDBC acceptance' $Run.Java ($Run.MavenArgs + $arguments) $seconds $variables
-        $summary = 'Tests run: 9, Failures: 0, Errors: 0, Skipped: 1'
-        if ($Outage) { $summary = 'Tests run: 1, Failures: 0, Errors: 0, Skipped: 0' }
-        if (!$output.Contains($summary)) { throw 'jdbc-test-summary-mismatch' }
-        Write-Host "PASS JDBC $summary"
-        foreach ($line in ($output -split '\r?\n')) {
-            if ($line -match '^IDENTITY_RECONCILIATION request=[0-9a-f-]{36} outcome=(committed|rolled-back)$' -or
-                $line -match '^IDENTITY_ACTOR_DISABLE_RACE winner=(grant|disable)$') { Write-Host $line }
+            "-Djarvis.identity.acceptance.outage=$outageFlag","-Didentity.acceptance.reports=$reportDir",'test')
+        Write-Host "CHECK Identity JDBC acceptance outage=$outageFlag"
+        $started = [datetime]::UtcNow
+        $result = Invoke-Native $Run $Run.Java ($Run.MavenArgs + $arguments) $seconds $variables
+        Write-Host "JDBC Maven exit=$($result.Code) run=$($Run.Marker)"
+        foreach ($line in ($result.Out -split '\r?\n')) {
+            if ($line -cmatch '^IDENTITY_COMMIT_CHECK mode=(before|after) expected_state=(08003|08007) actual_state=[0-9A-Z]{5} expected_rows=[01] account_present=[01] request_audits=\d{1,4} total_audits=\d{1,4}$' -or
+                $line -cmatch '^IDENTITY_RECONCILIATION request=[0-9a-f-]{36} outcome=(committed|rolled-back)$' -or
+                $line -cmatch '^IDENTITY_ACTOR_DISABLE_RACE winner=(grant|disable)$') { Write-Host $line }
         }
+        if (Test-Path -LiteralPath $report) { Assert-Private $report $Run.Sid -File }
+        $passed = Read-JdbcReport $report $started $expected $Run.Marker
+        if ($result.Code -ne 0 -or !$passed) { throw 'jdbc-acceptance-failed' }
+        $skipCount = if ($Outage) { 0 } else { 1 }
+        $summary = "Tests run: $($expected.Count), Failures: 0, Errors: 0, Skipped: $skipCount"
+        Write-Host "PASS JDBC $summary"
     } finally { $variables.Clear() }
 }
 
@@ -1009,14 +1117,58 @@ function Snapshot($Run, [string]$Database) {
     Sql $Run $Database boot $sql
 }
 
+function Assert-SnapshotEqual([string]$Before, [string]$After, [string]$Label) {
+    $categories = @('data','ownership','grants','metadata','privileges')
+    $expected = [regex]::Split($Before, '(?m)^SNAPSHOT (?:data|ownership|grants|metadata|privileges)\r?$')
+    $actual = [regex]::Split($After, '(?m)^SNAPSHOT (?:data|ownership|grants|metadata|privileges)\r?$')
+    $header = ($categories | ForEach-Object { "SNAPSHOT $_" }) -join ','
+    foreach ($snapshot in @($Before,$After)) {
+        $headers = [regex]::Matches($snapshot, '(?m)^SNAPSHOT [a-z]+(?=\r?$)') |
+            ForEach-Object { $_.Value }
+        if (($headers -join ',') -cne $header) { throw 'snapshot-sections-invalid' }
+    }
+    $differences = for ($i = 1; $i -le $categories.Count; $i++) {
+        if (!$expected[$i].Trim() -or !$actual[$i].Trim()) { throw 'snapshot-section-empty' }
+        if ($expected[$i] -cne $actual[$i]) { $categories[$i-1] }
+    }
+    if ($differences) {
+        Write-Host "SNAPSHOT mismatch comparison=$Label categories=$($differences -join ',')"
+        throw 'snapshot-comparison-failed'
+    }
+}
+
 function Test-Restart($Run) {
     Assert-Running $Run
     $before = Snapshot $Run $Run.Db
     Stop-Cluster $Run
     Invoke-Jdbc $Run -Outage
     Start-Cluster $Run
-    if (!$before -or (Snapshot $Run $Run.Db) -cne $before) { throw 'restart-snapshot-mismatch' }
+    Assert-SnapshotEqual $before (Snapshot $Run $Run.Db) 'restart'
     Write-Host 'PASS bounded JDBC outage and restart persistence'
+}
+
+function Invoke-ArchiveUtility($Run, [ValidateSet('pg_dump','pg_restore')][string]$Utility,
+    [string]$Step, [string[]]$Arguments, [int]$Seconds, [hashtable]$Variables=@{}) {
+    Write-Host "CHECK $Utility $Step"
+    try {
+        $result = Invoke-Native $Run (Pg $Run $Utility) $Arguments $Seconds $Variables
+    } catch {
+        $reason = Safe-FailureReason $_.Exception.Message
+        Write-Host "ARCHIVE utility=$Utility step=$Step expected=exit-zero-and-no-stderr reason=$reason"
+        throw
+    }
+    if ($result.Code -ne 0 -or $result.Err) {
+        $category = switch -Regex ($result.Err) {
+            'permission denied|must be (owner|superuser)' { 'permission'; break }
+            'connection .*failed|could not connect|authentication failed|certificate verify failed' { 'connection'; break }
+            'could not (open|write|read)|end of file|does not appear to be a valid archive' { 'archive-io'; break }
+            'lock timeout|statement timeout' { 'database-timeout'; break }
+            default { 'utility-error-or-warning' }
+        }
+        Write-Host "ARCHIVE utility=$Utility step=$Step exit=$($result.Code) expected=exit-zero-and-no-stderr category=$category"
+        throw 'archive-utility-failed'
+    }
+    $result.Out
 }
 
 function Test-BackupRestore($Run) {
@@ -1026,10 +1178,24 @@ function Test-BackupRestore($Run) {
     if (Test-Path -LiteralPath $dump) { throw 'backup-destination-exists' }
     $before = Snapshot $Run $Run.Db
     $source = Connection $Run $Run.Db backup
-    Sql $Run $Run.Db backup 'SELECT count(*) FROM identity.flyway_schema_history;' | Out-Null
-    Checked $Run 'least-privilege backup' (Pg $Run pg_dump) @('-w','--format=custom','--schema=identity',
+    $backupAccess = Sql $Run $Run.Db backup @'
+SELECT count(*) = 7 AND bool_and(c.relkind = 'r' AND NOT c.relrowsecurity
+    AND has_table_privilege(c.oid, 'SELECT'))
+FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+WHERE n.nspname = 'identity' AND c.relkind IN ('r','p','S','v','m','f');
+'@
+    if ($backupAccess -cne 't') { throw 'backup-table-privileges-or-schema-mismatch' }
+    Invoke-ArchiveUtility $Run pg_dump backup @('-w','--format=custom','--schema=identity',
+        '--strict-names','--lock-wait-timeout=4s','--no-statistics',
         "--file=$dump","--dbname=$source") 60 (Client-Environment $Run backup) | Out-Null
+    if (!(Test-Path -LiteralPath $dump -PathType Leaf)) { throw 'backup-archive-missing' }
     Assert-Private $dump $Run.Sid -File
+    if ((Get-Item -LiteralPath $dump -Force).Length -le 5) { throw 'backup-archive-empty' }
+    $toc = Invoke-ArchiveUtility $Run pg_restore list @('--list',$dump) 15
+    if ($toc -notmatch '(?m)^\d+; \d+ \d+ TABLE DATA identity flyway_schema_history identity_accept_owner\s*$' -or
+        $toc -notmatch '(?m)^\d+; \d+ \d+ TABLE DATA identity security_audit identity_accept_owner\s*$') {
+        throw 'backup-archive-toc-incomplete'
+    }
     Assert-Running $Run
     Sql $Run postgres boot @"
 CREATE DATABASE $($Run.Restore) TEMPLATE template0 OWNER identity_accept_boot;
@@ -1039,11 +1205,10 @@ GRANT CONNECT ON DATABASE $($Run.Restore) TO identity_accept_migrate, identity_a
     Assert-Running $Run
     $restore = Connection $Run $Run.Restore boot
     Sql $Run $Run.Restore boot 'REVOKE ALL ON SCHEMA public FROM PUBLIC;' | Out-Null
-    Checked $Run 'restore archive with ownership and ACLs' (Pg $Run pg_restore) @('-w','--exit-on-error','--single-transaction',
+    Invoke-ArchiveUtility $Run pg_restore restore @('-w','--exit-on-error','--single-transaction',
         "--dbname=$restore",$dump) 60 (Client-Environment $Run boot) | Out-Null
-    if (!$before -or $before -cne (Snapshot $Run $Run.Db) -or $before -cne (Snapshot $Run $Run.Restore)) {
-        throw 'restore-snapshot-mismatch'
-    }
+    Assert-SnapshotEqual $before (Snapshot $Run $Run.Db) 'source-after-restore'
+    Assert-SnapshotEqual $before (Snapshot $Run $Run.Restore) 'restored-database'
     Write-Host 'PASS restored history, data, audit, ownership and ACLs'
 }
 
@@ -1058,6 +1223,8 @@ function Remove-ApprovedRoot($Run, [string]$Cleanup) {
     $allowed = @('run-id.txt','recovery.dpapi','ca.key','ca.crt','ca.srl','server.key','server.csr','server.ext',
         'server.crt','data','server.log','identity.dump')
     foreach ($entry in Get-ChildItem -LiteralPath $Run.Root -Force) {
+        if ($entry.PSIsContainer -and $entry.Name -cmatch '^jdbc-[0-9a-f-]{36}$' -and
+            !($entry.Attributes -band [IO.FileAttributes]::ReparsePoint)) { continue }
         if ($entry.Name -cnotin $allowed -or ($entry.PSIsContainer -ne ($entry.Name -ceq 'data')) -or
             ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'cleanup-unrecognized-entry' }
     }
@@ -1118,7 +1285,7 @@ function Invoke-Acceptance($Run, [string]$Revision, [bool]$Approved, [string]$Cl
         return 0
     } catch {
         $reason = Safe-FailureReason $_.Exception.Message
-        Write-Host "FAIL stage=$($Run.Stage) reason=$reason lifecycle=$($Run.Lifecycle)"
+        Write-Host "FAIL stage=$($Run.Stage) reason=$reason lifecycle=$($Run.Lifecycle) revision=$Revision run=$($Run.Marker)"
         if ($Run.Stage -in @('roles','migration-and-fixtures','authentication-and-constraints','jdbc-and-reconciliation','backup-and-restore')) {
             Write-Host 'HOLD writes may have committed. Reconcile the private run before any retry.'
         }
@@ -1148,7 +1315,15 @@ if ($MyInvocation.InvocationName -ne '.') {
     if ($PSCmdlet.ParameterSetName -in 'Retained','NeverStarted') {
         try {
             if ($PSCmdlet.ParameterSetName -eq 'Retained') {
-                Verify-RetainedRun $run $ExpectedRevision $VerifyRetainedRoot $RetainedMarker $RetainedPid
+                if (([int]$ArchiveRetained.IsPresent + [int]$VerifyArchivedRetained.IsPresent +
+                    [int]$CreateAfterArchive.IsPresent) -gt 1) { throw 'retained-action-invalid' }
+                if ($ArchiveRetained -or $VerifyArchivedRetained -or $CreateAfterArchive) {
+                    $action = if ($ArchiveRetained) { 'archive' }
+                        elseif ($VerifyArchivedRetained) { 'verify-archive' } else { 'create' }
+                    Invoke-RetainedRecovery $run $ExpectedRevision $VerifyRetainedRoot $RetainedMarker $action $RetainedPid
+                } else {
+                    Verify-RetainedRun $run $ExpectedRevision $VerifyRetainedRoot $RetainedMarker $RetainedPid
+                }
             } else {
                 if (([int]$ArchiveNeverStarted.IsPresent + [int]$VerifyArchivedNeverStarted.IsPresent +
                     [int]$CreateAfterArchive.IsPresent) -gt 1) { throw 'never-started-action-invalid' }

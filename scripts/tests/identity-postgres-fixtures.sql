@@ -21,7 +21,8 @@ GRANT SELECT ON ALL TABLES IN SCHEMA identity TO identity_accept_backup;
 
 INSERT INTO identity.account (account_id, account_status) VALUES
     ('00000000-0000-4000-8000-000000000001', 'ACTIVE'),
-    ('00000000-0000-4000-8000-000000000002', 'ACTIVE');
+    ('00000000-0000-4000-8000-000000000002', 'ACTIVE'),
+    ('00000000-0000-4000-8000-000000000003', 'ACTIVE');
 INSERT INTO identity.role_definition (role_code) VALUES ('operator'), ('reader');
 INSERT INTO identity.permission_definition (permission_code) VALUES
     ('identity.role.assign'), ('identity.account.activate'), ('identity.account.disable'), ('fixture.read');

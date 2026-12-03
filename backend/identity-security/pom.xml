@@ -14,6 +14,7 @@
     <properties>
         <!-- Security fixes after the parent BOM's 42.7.14. -->
         <postgresql.version>42.7.15</postgresql.version>
+        <identity.acceptance.reports>${project.build.directory}/surefire-reports</identity.acceptance.reports>
     </properties>
 
     <dependencies>
@@ -67,6 +68,13 @@
 
     <build>
         <plugins>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-surefire-plugin</artifactId>
+                <configuration>
+                    <reportsDirectory>${identity.acceptance.reports}</reportsDirectory>
+                </configuration>
+            </plugin>
             <plugin>
                 <groupId>org.springframework.boot</groupId>
                 <artifactId>spring-boot-maven-plugin</artifactId>

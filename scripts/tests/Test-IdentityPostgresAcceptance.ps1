@@ -90,6 +90,101 @@ function Assert-ProbeOutcome([scriptblock]$Probe, [string]$Expected) {
     Write-Host 'PASS 18 resource stabilization scenarios'
 }
 
+& {
+    $reportRoot = Join-Path (Join-Path $repo 'backend\identity-security\target') "report-fixture-$([guid]::NewGuid())"
+    New-Item -ItemType Directory -Path $reportRoot | Out-Null
+    $report = Join-Path $reportRoot report.xml
+    $test = 'outageConnectionFailsWithinDeadline'
+    $name = 'com.jarvis.identity.domain.IdentityPostgresIT'
+    $marker = [guid]::NewGuid().ToString()
+    $start = [datetime]::UtcNow.AddMinutes(-1)
+    Assert-ProbeOutcome { Read-JdbcReport $report $start @($test) $marker } 'jdbc-report-missing'
+    '<wrong' | Set-Content -LiteralPath $report -Encoding Ascii
+    Assert-ProbeOutcome { Read-JdbcReport $report $start @($test) $marker } 'jdbc-report-invalid'
+    Assert-ProbeOutcome { Read-JdbcReport $report ([datetime]::UtcNow.AddMinutes(1)) @($test) $marker } 'jdbc-report-stale'
+    '<!DOCTYPE testsuite [<!ENTITY secret SYSTEM "file:///unread">]><testsuite>&secret;</testsuite>' |
+        Set-Content -LiteralPath $report -Encoding Ascii
+    Assert-ProbeOutcome { Read-JdbcReport $report $start @($test) $marker } 'jdbc-report-invalid'
+    $passing = "<testsuite name='$name' tests='1' errors='0' failures='0' skipped='0'><testcase name='$test' classname='$name'/></testsuite>"
+    $passing | Set-Content -LiteralPath $report -Encoding Ascii
+    Assert-True (Read-JdbcReport $report $start @($test) $marker) 'fresh exact outage report'
+    $passing.Replace("name='$test'", "name='private-secret-fixture'") | Set-Content -LiteralPath $report -Encoding Ascii
+    Assert-ProbeOutcome { Read-JdbcReport $report $start @($test) $marker } 'jdbc-report-invalid'
+    "<testsuite name='$name'><testcase name='$test' classname='$name'><failure type='org.opentest4j.AssertionFailedError' message='private-secret-fixture'>private-secret-fixture</failure></testcase></testsuite>" |
+        Set-Content -LiteralPath $report -Encoding Ascii
+    $result = @(Read-JdbcReport $report $start @($test) $marker 6>&1)
+    Assert-True ($result[-1] -eq $false -and ($result -join ' ') -notmatch 'private-secret-fixture' -and
+        ($result -join ' ') -match 'category=assertion') 'report failure output redacts raw fields'
+    Write-Host 'PASS seven JDBC report scenarios'
+}
+
+& {
+    $snapshot = "SNAPSHOT data`nx`nSNAPSHOT ownership`nx`nSNAPSHOT grants`nx`nSNAPSHOT metadata`nx`nSNAPSHOT privileges`nx"
+    Assert-SnapshotEqual $snapshot $snapshot fixture
+    Assert-ProbeOutcome { Assert-SnapshotEqual $snapshot ($snapshot.Replace("grants`nx","grants`ny")) fixture } 'snapshot-comparison-failed'
+    Assert-ProbeOutcome { Assert-SnapshotEqual $snapshot ($snapshot.Replace('SNAPSHOT grants','invalid')) fixture } 'snapshot-sections-invalid'
+    Assert-ProbeOutcome { Assert-SnapshotEqual $snapshot ($snapshot.Replace("grants`nx","grants`n")) fixture } 'snapshot-section-empty'
+    Write-Host 'PASS four snapshot comparison scenarios'
+}
+
+& {
+    $run = New-Run $repo
+    $run.Sid = 'fixture-owner'
+    $run.Passwords = @{backup='synthetic'; boot='synthetic'}
+    $calls = New-Object 'Collections.Generic.List[string]'
+    function Assert-Resources($Run) {}
+    function Assert-Running($Run) {}
+    function Assert-Private($Path,$Sid,[switch]$File) {
+        Assert-True ($File -and $Path.EndsWith('identity.dump')) 'dump ACL check'
+    }
+    function Test-Path($LiteralPath,$PathType) { $PathType -eq 'Leaf' }
+    function Get-Item($LiteralPath,[switch]$Force) { @{Length=100} }
+    function Snapshot($Run,$Database) {
+        $calls.Add("snapshot-$Database")
+        "SNAPSHOT data`nx`nSNAPSHOT ownership`nx`nSNAPSHOT grants`nx`nSNAPSHOT metadata`nx`nSNAPSHOT privileges`nx"
+    }
+    function Sql($Run,$Database,$Role,$Body) {
+        if ($Role -eq 'backup') {
+            Assert-True ($Database -ceq $Run.Db -and $Body -match 'has_table_privilege') 'backup grants preflight'
+            't'
+        } elseif ($Database -eq 'postgres') {
+            Assert-True ($Body -match 'TEMPLATE template0 OWNER identity_accept_boot' -and
+                $Body -match 'REVOKE CONNECT, TEMPORARY') 'restore database policy'
+        } else {
+            Assert-True ($Database -ceq $Run.Restore -and $Body -match 'REVOKE ALL ON SCHEMA public') 'restore schema policy'
+        }
+    }
+    function Invoke-Native($Run,$File,$Arguments,$Seconds,$Variables) {
+        $joined = $Arguments -join ' '
+        if ($File.EndsWith('pg_dump.exe')) {
+            Assert-True ($Seconds -eq 60 -and $Arguments -contains '--format=custom' -and $Arguments -contains '--schema=identity' -and
+                $joined -match 'hostaddr=127\.0\.0\.1 port=15432 dbname=jarvis_identity_acceptance user=identity_accept_backup' -and
+                $joined -match 'sslmode=verify-full.*channel_binding=require require_auth=scram-sha-256') 'backup native arguments'
+            $calls.Add('dump')
+        } elseif ($Arguments[0] -eq '--list') {
+            Assert-True ($Arguments.Count -eq 2 -and $Seconds -eq 15 -and !$Variables.Count) 'offline archive listing'
+            $calls.Add('list')
+            return @{Code=0; Err=''; Out="1; 0 7 TABLE DATA identity flyway_schema_history identity_accept_owner`n2; 0 8 TABLE DATA identity security_audit identity_accept_owner"}
+        } else {
+            Assert-True ($File.EndsWith('pg_restore.exe') -and $Seconds -eq 60 -and
+                $Arguments -contains '--exit-on-error' -and $Arguments -contains '--single-transaction' -and
+                $joined -match 'port=15432 dbname=jarvis_identity_restore_acceptance user=identity_accept_boot') 'restore native arguments'
+            $calls.Add('restore')
+            if ($failRestore) { return @{Code=1; Err='permission denied private-secret-fixture'; Out=''} }
+        }
+        @{Code=0; Err=''; Out=''}
+    }
+    $failRestore = $false
+    Test-BackupRestore $run
+    Assert-True (($calls -join ',') -ceq ('snapshot-jarvis_identity_acceptance,dump,list,restore,' +
+        'snapshot-jarvis_identity_acceptance,snapshot-jarvis_identity_restore_acceptance')) 'backup and restore ordering'
+    $failRestore = $true
+    $failure = @(Assert-ProbeOutcome { Test-BackupRestore $run } 'archive-utility-failed' 6>&1) -join ' '
+    Assert-True ($failure -match 'utility=pg_restore step=restore exit=1.*category=permission' -and
+        $failure -notmatch 'private-secret-fixture') 'restore error redaction'
+    Write-Host 'PASS backup and restore arguments, ordering and sanitized failure'
+}
+
 $fixture = New-Run $repo
 $fixture.Module = $repo
 foreach ($path in @('D:\JARVIS','C:\Users\91883_fguq5ef\Documents\JARVIS-isolated')) {
@@ -409,7 +504,8 @@ try {
     function Assert-Private($Path, $Sid, [switch]$Protected) { Assert-True ($disk.ContainsKey($Path) -and $Protected) 'private fixture path' }
     function Get-ChildItem($LiteralPath, [switch]$Force) { }
     function Verify-RetainedRun($Run, $Revision, $ExactRoot, $Marker, $PreviousPid) {
-        Assert-True ($null -eq $PreviousPid -and $disk.ContainsKey($ExactRoot) -and $Run.Root -ceq $ExactRoot) 'reverify exact path with absent PID'
+        $expectedPid = if ($case -like 'started-*') { 4536 } else { $null }
+        Assert-True ($PreviousPid -eq $expectedPid -and $disk.ContainsKey($ExactRoot) -and $Run.Root -ceq $ExactRoot) 'reverify exact path and historical PID'
         $Run.Sid = 'fixture-owner'
     }
     function Move-RetainedDirectory($Source, $Destination) {
@@ -418,7 +514,7 @@ try {
         $disk.Remove($Source)
     }
     function New-ProtectedDirectory($Path, $Security) {
-        if ($case -eq 'partial') { throw 'fixture-create-failed' }
+        if ($case -in 'partial','started-partial') { throw 'fixture-create-failed' }
         Assert-True ($Path -ceq $root -and !$disk.ContainsKey($Path)) 'fresh canonical root creation'
         $disk[$Path] = $Security.Sddl
     }
@@ -432,6 +528,15 @@ try {
     $case = 'resume'
     Invoke-NeverStartedRecovery (New-Run $repo) ('a' * 40) $root $marker create
     Assert-True ($disk[$archive] -ceq $disk[$root]) 'resumed root uses archive ACL'
+    $case = 'started-collision'
+    Assert-ProbeOutcome { Invoke-RetainedRecovery (New-Run $repo) ('a' * 40) $root $marker archive 4536 } 'retained-archive-collision'
+    $disk.Remove($archive)
+    $case = 'started-partial'
+    Assert-ProbeOutcome { Invoke-RetainedRecovery (New-Run $repo) ('a' * 40) $root $marker archive 4536 } 'fixture-create-failed'
+    $case = 'started-resume'
+    Invoke-RetainedRecovery (New-Run $repo) ('a' * 40) $root $marker verify-archive 4536
+    Invoke-RetainedRecovery (New-Run $repo) ('a' * 40) $root $marker create 4536
+    Assert-True ($disk[$archive] -ceq $disk[$root]) 'resumed started run uses archive ACL'
     foreach ($path in $history) { Assert-True ($disk[$path] -ceq 'fixture-acl') 'history and Maven cache preserved' }
     Write-Host 'PASS archive collision, partial recovery and preservation'
 }
@@ -518,7 +623,7 @@ function Invoke-Jdbc($Run, [switch]$Outage) {
 function Snapshot($Run, $Database) {
     Assert-True ($Run.Lifecycle -eq 'running-verified') 'snapshot requires verified startup'
     $script:calls.Add('snapshot')
-    'fixture-snapshot'
+    "SNAPSHOT data`nx`nSNAPSHOT ownership`nx`nSNAPSHOT grants`nx`nSNAPSHOT metadata`nx`nSNAPSHOT privileges`nx"
 }
 function Test-BackupRestore($Run) { Assert-Resources $Run; Assert-Running $Run }
 function Remove-ApprovedRoot($Run, $Cleanup) { $script:calls.Add('cleanup') }

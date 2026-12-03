@@ -2,8 +2,13 @@ package com.jarvis.identity.domain;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import java.lang.reflect.Proxy;
+import java.net.ConnectException;
+import java.sql.Connection;
 import java.sql.SQLException;
 import java.sql.Types;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import javax.sql.rowset.RowSetMetaDataImpl;
@@ -11,8 +16,12 @@ import javax.sql.rowset.RowSetProvider;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.dao.OptimisticLockingFailureException;
+import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.ResultSetExtractor;
+import org.springframework.jdbc.datasource.SingleConnectionDataSource;
+import org.springframework.jdbc.support.JdbcTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /** Exercises the real JDBC row mapper with synthetic result rows. */
 class JdbcIdentityStoreTest {
@@ -46,6 +55,60 @@ class JdbcIdentityStoreTest {
         });
         assertThrows(OptimisticLockingFailureException.class,
                 () -> store.changeStatus(IdentityAccount.pending(ID), IdentityAccount.Status.ACTIVE));
+    }
+
+    @Test
+    void springCommitTranslationCanReplaceAnAcknowledgementFailureWithClosedConnectionState() {
+        for (boolean disconnected : new boolean[] {true, false}) {
+            var events = new ArrayList<String>();
+            boolean[] autoCommit = {true};
+            boolean[] closed = {false};
+            var connection = (Connection) Proxy.newProxyInstance(Connection.class.getClassLoader(),
+                    new Class<?>[] {Connection.class}, (proxy, method, arguments) -> {
+                        switch (method.getName()) {
+                            case "getAutoCommit": return autoCommit[0];
+                            case "setAutoCommit":
+                                events.add("auto=" + arguments[0]);
+                                if (closed[0]) throw new SQLException("closed", "08003");
+                                autoCommit[0] = (boolean) arguments[0];
+                                return null;
+                            case "commit":
+                                assertFalse(autoCommit[0]);
+                                events.add("commit");
+                                closed[0] = disconnected;
+                                throw new SQLException("acknowledgement lost", "08007");
+                            case "rollback":
+                                events.add("rollback");
+                                if (closed[0]) throw new SQLException("closed", "08003");
+                                return null;
+                            case "isClosed": return closed[0];
+                            case "close":
+                                closed[0] = true;
+                                return null;
+                            case "toString": return "transaction boundary fixture";
+                            default: throw new AssertionError(method.getName());
+                        }
+                    });
+            try (var source = new SingleConnectionDataSource(connection, true)) {
+                var template = new TransactionTemplate(new JdbcTransactionManager(source));
+                var failure = assertThrows(DataAccessResourceFailureException.class,
+                        () -> template.executeWithoutResult(status -> assertFalse(autoCommit[0])));
+                assertEquals(disconnected ? "08003" : "08007",
+                        assertInstanceOf(SQLException.class, failure.getCause()).getSQLState());
+                assertEquals(List.of("auto=false", "commit", "rollback", "auto=true"), events);
+            }
+        }
+    }
+
+    @Test
+    void outageClassifierRequiresBothConnectionRefusalAndTheDriverState() {
+        IdentityPostgresIT.assertConnectionRefused(new SQLException("fixture", "08001", new ConnectException()));
+        assertThrows(AssertionError.class,
+                () -> IdentityPostgresIT.assertConnectionRefused(new SQLException("fixture", "28P01")));
+        assertThrows(AssertionError.class,
+                () -> IdentityPostgresIT.assertConnectionRefused(new SQLException("fixture", "08001")));
+        assertThrows(AssertionError.class, () -> IdentityPostgresIT.assertConnectionRefused(
+                new SQLException("fixture", "08001", new java.net.SocketTimeoutException())));
     }
 
     private static JdbcIdentityStore storeWithRows(String[]... values) {

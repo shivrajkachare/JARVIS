@@ -14,17 +14,24 @@ import java.sql.SQLException;
 import java.time.Clock;
 import java.util.Optional;
 import java.util.Properties;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.Callable;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestInfo;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.springframework.dao.DataAccessException;
+import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.AbstractDataSource;
@@ -38,7 +45,6 @@ class IdentityPostgresIT {
     private static final String APP = "identity_accept_app";
     private static final String OBSERVER = "identity_accept_observer";
     private static final UUID ACTOR = UUID.fromString("00000000-0000-4000-8000-000000000001");
-    private static final UUID REVOKED_ACTOR = UUID.fromString("00000000-0000-4000-8000-000000000002");
     private static final UUID REJECT_AUDIT = UUID.fromString("00000000-0000-4000-8000-000000000004");
     private static IdentityPersistence identity;
     private static JdbcTemplate observer;
@@ -71,8 +77,20 @@ class IdentityPostgresIT {
                 fail("The stopped disposable cluster accepted a connection");
             }
         });
-        assertEquals("08001", unavailable.getSQLState());
-        assertInstanceOf(ConnectException.class, unavailable.getCause());
+        assertConnectionRefused(unavailable);
+    }
+
+    @BeforeEach
+    void verifySelectedMode(TestInfo test) {
+        boolean outage = "true".equals(System.getProperty("jarvis.identity.acceptance.outage"));
+        assertEquals(outage,
+                test.getTestMethod().orElseThrow().getName().equals("outageConnectionFailsWithinDeadline"),
+                "The outage mode must select only the outage method");
+    }
+
+    static void assertConnectionRefused(SQLException unavailable) {
+        assertEquals("08001", unavailable.getSQLState(), "Outage connection SQLSTATE");
+        assertTrue(unavailable.getCause() instanceof ConnectException, "Expected TCP connection refusal");
     }
 
     @Test
@@ -89,9 +107,13 @@ class IdentityPostgresIT {
         var subject = UUID.randomUUID();
         var request = UUID.randomUUID();
         var tag = "identity-v1-" + request;
+        var attempts = new AtomicInteger();
+        var commitAttempts = new AtomicInteger();
+        var faultReached = new AtomicBoolean();
         var interruptedSource = new AbstractDataSource() {
             @Override
             public Connection getConnection() throws SQLException {
+                attempts.incrementAndGet();
                 var connection = runtime.getConnection();
                 int backendPid;
                 try (var statement = connection.prepareStatement(
@@ -102,14 +124,16 @@ class IdentityPostgresIT {
                         backendPid = row.getInt(1);
                     }
                 } catch (SQLException | RuntimeException | Error failure) {
-                    connection.close();
+                    try { connection.close(); } catch (SQLException close) { failure.addSuppressed(close); }
                     throw failure;
                 }
                 return (Connection) Proxy.newProxyInstance(Connection.class.getClassLoader(),
                         new Class<?>[] { Connection.class }, (proxy, method, args) -> {
                             if (method.getName().equals("commit")) {
+                                commitAttempts.incrementAndGet();
                                 if (commitFirst) {
                                     connection.commit();
+                                    faultReached.set(true);
                                 } else {
                                     assertEquals(1, app.queryForObject("""
                                             SELECT count(*) FROM pg_catalog.pg_stat_activity
@@ -118,6 +142,10 @@ class IdentityPostgresIT {
                                               AND state = 'idle in transaction'
                                             """, Integer.class, backendPid, tag));
                                     connection.close();
+                                    assertTrue(connection.isClosed(), "Pre-commit pgJDBC connection is closed");
+                                    faultReached.set(true);
+                                    connection.commit();
+                                    fail("A physically closed connection accepted commit");
                                 }
                                 throw new SQLException("Synthetic lost transaction acknowledgement", "08007");
                             }
@@ -135,35 +163,143 @@ class IdentityPostgresIT {
             }
         };
         var fixture = IdentityPersistence.jdbc(interruptedSource, Clock.systemUTC());
-        var failure = assertThrows(RuntimeException.class,
+        var failure = assertThrows(DataAccessResourceFailureException.class,
                 () -> fixture.provision(subject, () -> Optional.of(ACTOR), request));
-        assertTrue(hasSqlState(failure, "08007"), "Expected the synthetic commit acknowledgement failure");
-        assertEquals(commitFirst ? Optional.of(PENDING) : Optional.empty(),
-                identity.find(subject).map(IdentityAccount::status));
-        assertEquals(commitFirst ? 1 : 0, observer.queryForObject("""
+        assertEquals(1, attempts.get(), "Commit-boundary operation connection attempts");
+        assertEquals(1, commitAttempts.get(), "Commit-boundary operation commit attempts");
+        assertTrue(faultReached.get(), "The selected commit-boundary fault was injected");
+        var expectedSqlState = commitFirst ? "08007" : "08003";
+        var actualSqlState = assertInstanceOf(SQLException.class, failure.getCause()).getSQLState();
+        var status = identity.find(subject).map(IdentityAccount::status);
+        int requestAudits = observer.queryForObject("""
                 SELECT count(*) FROM identity.security_audit
                 WHERE request_id = ? AND subject_id = ? AND action = 'ACCOUNT_PROVISIONED' AND outcome = 'SUCCESS'
-                """, Integer.class, request, subject));
-        assertEquals(commitFirst ? 1 : 0, auditCount(subject));
+                """, Integer.class, request, subject);
+        int expectedCount = commitFirst ? 1 : 0;
+        long allAudits = auditCount(subject);
+        System.out.printf("IDENTITY_COMMIT_CHECK mode=%s expected_state=%s actual_state=%s expected_rows=%d account_present=%d request_audits=%d total_audits=%d%n",
+                commitFirst ? "after" : "before", expectedSqlState, actualSqlState, expectedCount,
+                status.isPresent() ? 1 : 0, requestAudits, allAudits);
+        assertEquals(expectedSqlState, actualSqlState, "Commit-boundary SQLSTATE");
+        assertEquals(commitFirst ? Optional.of(PENDING) : Optional.empty(), status);
+        assertEquals(expectedCount, requestAudits);
+        assertEquals(expectedCount, allAudits);
         System.out.printf("IDENTITY_RECONCILIATION request=%s outcome=%s%n",
                 request, commitFirst ? "committed" : "rolled-back");
     }
 
     @Test
     void actorDisableSerializesWithGrantAndLaterGrantIsDenied() throws Exception {
-        var actor = activeSubject();
-        identity.assignRole(ACTOR, actor, "operator", UUID.randomUUID());
-        var subject = activeSubject();
-        int accepted = race(() -> tryGrant(actor, subject), () -> {
-            identity.transition(ACTOR, actor, DISABLED, UUID.randomUUID());
-            return true;
-        });
-        assertEquals(1, accepted - (identity.find(subject).orElseThrow().roleIds().contains("reader") ? 1 : 0));
-        assertEquals(1 + accepted, auditCount(subject));
-        var later = activeSubject();
-        assertFalse(tryGrant(actor, later));
-        assertEquals(2, auditCount(later));
-        System.out.printf("IDENTITY_ACTOR_DISABLE_RACE winner=%s%n", accepted == 2 ? "grant" : "disable");
+        for (boolean grantFirst : new boolean[] {true, false}) {
+            var unprivileged = activeSubject();
+            var escalation = assertThrowsExactly(IllegalStateException.class,
+                    () -> identity.assignRole(ACTOR, unprivileged, "operator", UUID.randomUUID()));
+            assertEquals("Role assignment is not permitted", escalation.getMessage());
+            assertEquals(2, auditCount(unprivileged));
+            var actor = UUID.fromString(grantFirst ? "00000000-0000-4000-8000-000000000002"
+                    : "00000000-0000-4000-8000-000000000003");
+            assertEquals(ACTIVE, identity.find(actor).orElseThrow().status());
+            assertTrue(identity.find(actor).orElseThrow().roleIds().contains("operator"));
+            exerciseDisableOrdering(grantFirst, actor, activeSubject(), actor);
+            var later = activeSubject();
+            assertDeniedGrant(identity, actor, later, UUID.randomUUID(), "Role assignment is not permitted");
+            assertEquals(2, auditCount(later));
+            System.out.printf("IDENTITY_ACTOR_DISABLE_RACE winner=%s%n", grantFirst ? "grant" : "disable");
+        }
+    }
+
+    private static void exerciseDisableOrdering(boolean grantFirst, UUID actor, UUID subject, UUID disabled)
+            throws Exception {
+        var locked = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        var holderPid = new AtomicInteger();
+        var waiterPid = new AtomicInteger();
+        var connected = new CountDownLatch(1);
+        var grantRequest = UUID.randomUUID();
+        var disableRequest = UUID.randomUUID();
+        var first = IdentityPersistence.jdbc(orderedSource(holderPid, null, locked, release), Clock.systemUTC());
+        var second = IdentityPersistence.jdbc(orderedSource(waiterPid, connected, null, null), Clock.systemUTC());
+        var workers = Executors.newFixedThreadPool(2);
+        try {
+            var holder = workers.submit(() -> {
+                if (grantFirst) first.assignRole(actor, subject, "reader", grantRequest);
+                else first.transition(ACTOR, disabled, DISABLED, disableRequest);
+            });
+            assertTrue(locked.await(5, TimeUnit.SECONDS), "First operation reached commit holding row locks");
+            var waiter = workers.submit(() -> {
+                if (grantFirst) second.transition(ACTOR, disabled, DISABLED, disableRequest);
+                else assertDeniedGrant(second, actor, subject, grantRequest, disabled.equals(actor)
+                        ? "Role assignment is not permitted" : "Role assignment requires an active account and a new role");
+            });
+            assertTrue(connected.await(3, TimeUnit.SECONDS), "Second operation opened a verified session");
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
+            boolean blocked;
+            do {
+                blocked = Boolean.TRUE.equals(app.queryForObject(
+                        "SELECT ? = ANY(pg_catalog.pg_blocking_pids(?))", Boolean.class,
+                        holderPid.get(), waiterPid.get()));
+                if (!blocked && !waiter.isDone()) TimeUnit.MILLISECONDS.sleep(20);
+            } while (!blocked && !waiter.isDone() && System.nanoTime() < deadline);
+            assertTrue(blocked, "PostgreSQL observed the second operation waiting on the first");
+            release.countDown();
+            holder.get(8, TimeUnit.SECONDS);
+            waiter.get(8, TimeUnit.SECONDS);
+        } finally {
+            release.countDown();
+            workers.shutdownNow();
+            assertTrue(workers.awaitTermination(10, TimeUnit.SECONDS), "Race workers terminated");
+        }
+        assertEquals(DISABLED, identity.find(disabled).orElseThrow().status());
+        assertTrue(identity.find(disabled).orElseThrow().roleIds().isEmpty());
+        assertEquals(grantFirst && !disabled.equals(subject),
+                identity.find(subject).orElseThrow().roleIds().contains("reader"));
+        assertEquals(grantFirst ? 1 : 0, auditCount(subject, grantRequest));
+        assertEquals(1, auditCount(disabled, disableRequest));
+        assertEquals(2 + (grantFirst ? 1 : 0) + (disabled.equals(subject) ? 1 : 0), auditCount(subject));
+    }
+
+    private static AbstractDataSource orderedSource(AtomicInteger pid, CountDownLatch connected,
+                                                     CountDownLatch locked, CountDownLatch release) {
+        return new AbstractDataSource() {
+            @Override
+            public Connection getConnection() throws SQLException {
+                var connection = runtime.getConnection();
+                try (var statement = connection.createStatement();
+                     var row = statement.executeQuery("SELECT pg_backend_pid()")) {
+                    assertTrue(row.next());
+                    pid.set(row.getInt(1));
+                } catch (SQLException | RuntimeException | Error failure) {
+                    try { connection.close(); } catch (SQLException close) { failure.addSuppressed(close); }
+                    throw failure;
+                }
+                if (connected != null) connected.countDown();
+                if (locked == null) return connection;
+                return (Connection) Proxy.newProxyInstance(Connection.class.getClassLoader(),
+                        new Class<?>[] {Connection.class}, (proxy, method, args) -> {
+                            if (method.getName().equals("commit")) {
+                                locked.countDown();
+                                try {
+                                    if (!release.await(7, TimeUnit.SECONDS)) {
+                                        throw new SQLException("Race release deadline exceeded");
+                                    }
+                                } catch (InterruptedException interrupted) {
+                                    Thread.currentThread().interrupt();
+                                    throw new SQLException("Race fixture interrupted", interrupted);
+                                }
+                            }
+                            try {
+                                return method.invoke(connection, args);
+                            } catch (InvocationTargetException failure) {
+                                throw failure.getCause();
+                            }
+                        });
+            }
+
+            @Override
+            public Connection getConnection(String username, String password) throws SQLException {
+                throw new SQLException("Credential override is disabled for isolated acceptance");
+            }
+        };
     }
 
     @Test
@@ -180,43 +316,32 @@ class IdentityPostgresIT {
     @Test
     void duplicateProvisionAndGrantHaveAUniqueWinner() throws Exception {
         var subject = UUID.randomUUID();
-        assertEquals(1, race(() -> {
+        Callable<Boolean> create = () -> {
             try {
                 provision(subject, UUID.randomUUID());
                 return true;
             } catch (DuplicateKeyException conflict) {
+                assertEquals("23505", assertInstanceOf(SQLException.class, conflict.getCause()).getSQLState());
                 return false;
             }
-        }, () -> {
-            try {
-                provision(subject, UUID.randomUUID());
-                return true;
-            } catch (DuplicateKeyException conflict) {
-                return false;
-            }
-        }));
+        };
+        assertEquals(1, race(create, create));
+        assertEquals(PENDING, identity.find(subject).orElseThrow().status());
+        assertEquals(1, auditCount(subject));
         identity.transition(ACTOR, subject, ACTIVE, UUID.randomUUID());
         Callable<Boolean> assign = () -> tryGrant(ACTOR, subject);
         assertEquals(1, race(assign, assign));
+        assertEquals(ACTIVE, identity.find(subject).orElseThrow().status());
+        assertEquals(Set.of("reader"), identity.find(subject).orElseThrow().roleIds());
         assertEquals(3, auditCount(subject));
     }
 
     @Test
     void disablingTargetSerializesWithGrantAndDisabledActorLosesAuthority() throws Exception {
-        var subject = activeSubject();
-        int accepted = race(() -> tryGrant(ACTOR, subject), () -> {
-            identity.transition(ACTOR, subject, DISABLED, UUID.randomUUID());
-            return true;
-        });
-        assertEquals(DISABLED, identity.find(subject).orElseThrow().status());
-        assertTrue(identity.find(subject).orElseThrow().roleIds().isEmpty());
-        assertEquals(2 + accepted, auditCount(subject));
-
-        identity.transition(ACTOR, REVOKED_ACTOR, DISABLED, UUID.randomUUID());
-        var other = activeSubject();
-        assertThrows(IllegalStateException.class, () ->
-                identity.assignRole(REVOKED_ACTOR, other, "reader", UUID.randomUUID()));
-        assertEquals(2, auditCount(other));
+        for (boolean grantFirst : new boolean[] {true, false}) {
+            var subject = activeSubject();
+            exerciseDisableOrdering(grantFirst, ACTOR, subject, subject);
+        }
     }
 
     @Test
@@ -289,8 +414,16 @@ class IdentityPostgresIT {
             identity.assignRole(actor, subject, "reader", UUID.randomUUID());
             return true;
         } catch (IllegalStateException denied) {
+            assertEquals("Role assignment requires an active account and a new role", denied.getMessage());
             return false;
         }
+    }
+
+    private static void assertDeniedGrant(IdentityPersistence service, UUID actor, UUID subject, UUID request,
+                                         String reason) {
+        var denied = assertThrowsExactly(IllegalStateException.class,
+                () -> service.assignRole(actor, subject, "reader", request));
+        assertEquals(reason, denied.getMessage());
     }
 
     private static int race(Callable<Boolean> first, Callable<Boolean> second) throws Exception {
@@ -302,7 +435,14 @@ class IdentityPostgresIT {
             return (a.get(15, TimeUnit.SECONDS) ? 1 : 0) + (b.get(15, TimeUnit.SECONDS) ? 1 : 0);
         } finally {
             workers.shutdownNow();
+            assertTrue(workers.awaitTermination(10, TimeUnit.SECONDS), "Race workers terminated");
         }
+    }
+
+    private static long auditCount(UUID subject, UUID request) {
+        return observer.queryForObject(
+                "SELECT count(*) FROM identity.security_audit WHERE subject_id = ? AND request_id = ?",
+                Long.class, subject, request);
     }
 
     private static long auditCount(UUID subject) {

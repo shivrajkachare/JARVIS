@@ -2,26 +2,29 @@
 
 ## Resume V1 as the private checkout owner
 
-At revision `521e9d9aabf297ca2e837d73531d6aa81b2b1742`, the owner completed offline tooling validation, root preparation, TLS verification and cluster initialization. The startup gate then rejected 123.95 Pages Input/sec after a sample of 3.19. Available memory was 1,706 and 1,739 MiB and commit usage was 72.38% and 72.40%. The owner reported `stage=startup` and `lifecycle=never-started`. Obtain this run's UUID from its protected marker. Preserve both historical archives.
+The failed run is `321fa2be-d396-4f47-bb1e-a612f66e12da` at `1402d15570ad1aff8666238ff56d42dc1b44ff9a`. Its historical postmaster PID was **4536**. The owner confirmed clean shutdown, absence of that PID and free ports 15432 and 15433. The run contains committed changes. Preserve it and the three earlier archives. Stopped-run verification must repeat immediately before any move.
 
-Pages Input/sec measures pages read from disk to resolve hard faults. Executable images, mapped files and the paging file can contribute. A single spike establishes neither sustained memory exhaustion nor the identity of a responsible process. The earlier runner retrieved two cooked Windows counter sets five seconds apart and rejected the gate if either set exceeded a threshold. It checked counter status and finite nonnegative values but lacked an outer counter-provider deadline and duplicate or freshness checks. [Microsoft hard-fault guidance](https://learn.microsoft.com/en-gb/troubleshoot/windows-client/performance/how-to-determine-the-appropriate-page-file-size-for-64-bit-versions-of-windows) · [Counter definitions](https://learn.microsoft.com/en-us/biztalk/technical-guides/using-the-performance-analysis-of-logs-pal-tool)
+Archiving this stopped run is filesystem preservation. The new run uses a fresh cluster, marker and credentials. Database reconciliation is unnecessary to authorize this archive because the original cluster remains intact and none of its requests will be replayed. Exact historical transaction outcomes remain unknown where the failed test exited before observation. Any later investigation requiring SQL on this archived cluster needs separate owner authorization and a separately reviewed read-only procedure. Keep this procedure entirely offline until the explicit live prompt.
 
-Each corrected gate opens a fresh local query in a bounded child and samples every five seconds. The thresholds are at least 640 MiB available RAM, at most 50 pages input/s, and commit below 85%. Two consecutive passing sets are required. A valid failing set resets the streak. The gate has a 180-second monotonic deadline, including the counter child. Missing, invalid, stale, duplicate or inaccessible data blocks progress. A separate check requires at least 2 GiB of free disk space. This policy applies before tooling and provisioning, startup and restart, JDBC with the server running, and backup/restore. Outage JDBC keeps its verified stopped prerequisite. A gate failure with a verified running server enters the guarded shutdown path and retains evidence. No database operation is retried automatically. [Windows PowerShell 5.1 Get-Counter](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.diagnostics/get-counter?view=powershell-5.1)
+### Stage, review, commit and verify local transfer
 
-### EXECUTE THIS COMMAND
-
-Use ordinary Windows PowerShell 5.1 as the approved owner with SID ending in 1003. The first block can start from any directory. It can resume after staging, commit, fetch or a completed transfer.
+Run in ordinary Windows PowerShell 5.1 as the approved checkout owner (SID ends in 1003). This block resumes after staging, committing, fetching or switching. The commit includes exactly the listed Identity files.
 
 ```powershell
 & {
     $ErrorActionPreference = 'Stop'
     $primary = 'D:\JARVIS'
     $private = 'C:\Users\91883_fguq5ef\Documents\JARVIS-isolated'
-    $base = '521e9d9aabf297ca2e837d73531d6aa81b2b1742'
+    $base = '1402d15570ad1aff8666238ff56d42dc1b44ff9a'
     $paths = @(
+        'backend/identity-security/pom.xml',
+        'backend/identity-security/src/test/java/com/jarvis/identity/domain/IdentityPostgresIT.java',
+        'backend/identity-security/src/test/java/com/jarvis/identity/domain/JdbcIdentityStoreTest.java',
         'docs/identity-postgres-acceptance.md',
         'scripts/Invoke-IdentityPostgresAcceptance.ps1',
-        'scripts/tests/Test-IdentityPostgresAcceptance.ps1'
+        'scripts/tests/Test-IdentityPostgresAcceptance.ps1',
+        'scripts/tests/identity-postgres-fixtures.sql',
+        'scripts/tests/identity-postgres-snapshot.sql'
     )
     function Git-Checked {
         & git.exe @args
@@ -42,11 +45,8 @@ Use ordinary Windows PowerShell 5.1 as the approved owner with SID ending in 100
     $reviewed = (Git-Checked rev-parse HEAD).Trim()
     if ($reviewed -ceq $base) {
         $staged = @(Git-Checked diff --cached --name-only)
-        if ($staged.Count) {
-            Assert-DeliveryPaths $staged
-        } else {
-            Git-Checked add -- $paths
-        }
+        if ($staged.Count) { Assert-DeliveryPaths $staged }
+        else { Git-Checked add -- $paths }
         Assert-DeliveryPaths @(Git-Checked diff --cached --name-only)
         if (Git-Checked diff --name-only -- $paths) { throw 'Delivery files have unstaged edits.' }
         Git-Checked diff --cached --check
@@ -54,7 +54,7 @@ Use ordinary Windows PowerShell 5.1 as the approved owner with SID ending in 100
         if ((Read-Host 'Type COMMIT to approve the displayed Identity delivery') -cne 'COMMIT') {
             throw 'Commit declined. The reviewed paths remain staged.'
         }
-        Git-Checked commit -m 'Stabilize Identity PostgreSQL acceptance resource gates'
+        Git-Checked commit -m 'Correct Identity PostgreSQL V1 acceptance and recovery'
         $reviewed = (Git-Checked rev-parse HEAD).Trim()
     }
     Assert-DeliveryRevision HEAD
@@ -75,26 +75,21 @@ Use ordinary Windows PowerShell 5.1 as the approved owner with SID ending in 100
 }
 ```
 
-### EXECUTE THIS COMMAND AFTER TRANSFER
+### Verify, archive and run
 
-From ordinary Windows PowerShell, open a process with the permitted script policy.
-
-```powershell
-powershell.exe -NoProfile -ExecutionPolicy RemoteSigned
-```
-
-Paste the block below into that Windows PowerShell 5.1 session. Close other owner-controlled acceptance launchers first. Keep the UUID displayed before the move in private incident notes for resuming. The recovery commands verify the exact reviewed checkout, canonical protected path, owner ACLs throughout the tree, matching marker, stable candidate process evidence, clean control state, absence of the PID file and contradictory startup artifacts, and availability of the proposed ports. The recognized NetworkService process tree remains exempt under the existing corroboration rules.
+Open a permitted process-scoped Windows PowerShell 5.1 session with `powershell.exe -NoProfile -ExecutionPolicy RemoteSigned`. Close other owner-controlled acceptance launchers. Paste this block into that session. The script verifies the current and archived paths separately and copies the protected archive ACL to the empty canonical root. A successful final run retains its stopped root.
 
 ```powershell
 & {
     $ErrorActionPreference = 'Stop'
     $private = 'C:\Users\91883_fguq5ef\Documents\JARVIS-isolated'
-    $base = '521e9d9aabf297ca2e837d73531d6aa81b2b1742'
+    $base = '1402d15570ad1aff8666238ff56d42dc1b44ff9a'
+    $marker = '321fa2be-d396-4f47-bb1e-a612f66e12da'
     Set-Location -LiteralPath $private
     $reviewed = (& git.exe -C 'D:\JARVIS' rev-parse HEAD).Trim()
     if ($LASTEXITCODE -ne 0 -or $reviewed -cnotmatch '^[0-9a-f]{40}$') { throw 'Primary revision unavailable.' }
-    $parent = (& git.exe rev-list --parents -n 1 HEAD).Trim()
-    if ($LASTEXITCODE -ne 0 -or $parent -cne "$reviewed $base") { throw 'Verify the private transfer first.' }
+    $parents = (& git.exe rev-list --parents -n 1 HEAD).Trim()
+    if ($LASTEXITCODE -ne 0 -or $parents -cne "$reviewed $base") { throw 'Verify the private transfer first.' }
     $branch = & git.exe symbolic-ref -q HEAD
     if ($LASTEXITCODE -ne 1 -or $branch) { throw 'Private checkout is not detached.' }
     $runner = Join-Path $private 'scripts\Invoke-IdentityPostgresAcceptance.ps1'
@@ -103,6 +98,7 @@ Paste the block below into that Windows PowerShell 5.1 session. Close other owne
     . $runner
     $run = New-Run $private
     $root = $run.Root
+    $archive = "$root-retained-$marker"
     $owner = [Security.Principal.WindowsIdentity]::GetCurrent()
     $principal = New-Object Security.Principal.WindowsPrincipal($owner)
     $sid = $owner.User.Value
@@ -110,48 +106,48 @@ Paste the block below into that Windows PowerShell 5.1 session. Close other owne
         $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
         throw 'Use the ordinary approved owner account.'
     }
+    Assert-Private $private $sid -Protected
     for ($path = Split-Path -Parent $root; $path; $path = Split-Path -Parent $path) {
         Assert-Private $path $sid -Ancestor
     }
-    Assert-Private $private $sid -Protected
-    $history = @('3d98219f-8949-4504-b56e-6625ab60efad','df702b55-1b03-4617-9759-1e21ccfd04d3')
-    foreach ($historical in $history) {
-        Assert-Private "$root-retained-$historical" $sid -Protected
-    }
-    $markerPath = Join-Path $root 'run-id.txt'
-    $rootExists = Test-Path -LiteralPath $root
-    if ($rootExists) { Assert-Owner $run $reviewed $root }
-    $active = $rootExists -and (Test-Path -LiteralPath $markerPath)
-    if ($active) {
-        Assert-Private $markerPath $sid -File
-        $markerText = Get-Content -LiteralPath $markerPath -Raw
-    } else {
-        if ($rootExists -and (Get-ChildItem -LiteralPath $root -Force)) {
-            throw 'The current root is nonempty and its run marker is missing.'
+    $history = @(Get-ChildItem -LiteralPath (Split-Path -Parent $root) -Force -Directory |
+        Where-Object { $_.FullName.StartsWith("$root-retained-", [StringComparison]::OrdinalIgnoreCase) -and
+            $_.FullName -ine $archive })
+    if ($history.Count -ne 3) { throw 'Expected exactly three historical archives. Review the directory privately.' }
+    foreach ($entry in $history) {
+        Assert-Private $entry.FullName $sid -Protected
+        $priorRun = $run.Clone()
+        $priorRun.Root = $entry.FullName
+        $priorRun.Data = Join-Path $entry.FullName data
+        $priorRun.Sid = $sid
+        $suffix = $entry.FullName.Substring("$root-retained-".Length)
+        if ($suffix -cnotmatch '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$') {
+            throw 'Unexpected historical archive name.'
         }
-        $markerText = Read-Host 'Enter the recorded UUID of this incident archive'
+        Assert-RunMarker $priorRun $suffix
     }
-    $marker = [guid]::Empty
-    if (![guid]::TryParseExact($markerText,'D',[ref]$marker) -or $marker -eq [guid]::Empty -or
-        $markerText -cne $marker.ToString() -or $markerText -in $history) { throw 'Unexpected incident UUID.' }
-    $archive = "$root-retained-$marker"
-    $verification = @('-ExpectedRevision',$reviewed,'-VerifyNeverStartedRoot',$root,'-RetainedMarker',$markerText)
-    function Invoke-NeverStartedCheck {
+    $verification = @('-ExpectedRevision',$reviewed,'-VerifyRetainedRoot',$root,
+        '-RetainedMarker',$marker,'-RetainedPid','4536')
+    function Invoke-StoppedCheck {
         $extra = @($args)
         & $winps -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File $runner @verification @extra
-        if ($LASTEXITCODE -ne 0) { throw 'Recovery blocked. Preserve the reported paths and evidence.' }
+        if ($LASTEXITCODE -ne 0) { throw 'Recovery blocked. Preserve the paths and private evidence.' }
     }
-    if ($active) {
-        Invoke-NeverStartedCheck
-        Write-Host "Verified incident UUID $marker. Archive $root to $archive and create a protected empty root."
-        if ((Read-Host 'Type ARCHIVE to approve the move and fresh-root creation') -cne 'ARCHIVE') { throw 'Archive declined.' }
-        Invoke-NeverStartedCheck -ArchiveNeverStarted
-    } else {
-        Invoke-NeverStartedCheck -VerifyArchivedNeverStarted
-        if (!$rootExists) {
-            if ((Read-Host 'Type CREATE to approve protected empty-root creation') -cne 'CREATE') { throw 'Creation declined.' }
-            Invoke-NeverStartedCheck -CreateAfterArchive
+    if (Test-Path -LiteralPath $archive) {
+        Invoke-StoppedCheck -VerifyArchivedRetained
+        if (!(Test-Path -LiteralPath $root)) {
+            if ((Read-Host 'Type CREATE to approve protected empty-root creation') -cne 'CREATE') {
+                throw 'Creation declined.'
+            }
+            Invoke-StoppedCheck -CreateAfterArchive
         }
+    } else {
+        Invoke-StoppedCheck
+        Write-Host "Archive stopped run $marker from $root to $archive and create a protected empty root."
+        if ((Read-Host 'Type ARCHIVE to approve the move and fresh-root creation') -cne 'ARCHIVE') {
+            throw 'Archive declined.'
+        }
+        Invoke-StoppedCheck -ArchiveRetained
     }
     Assert-Owner $run $reviewed $root
     if ((Get-Acl -LiteralPath $root).Sddl -cne (Get-Acl -LiteralPath $archive).Sddl -or
@@ -159,58 +155,62 @@ Paste the block below into that Windows PowerShell 5.1 session. Close other owne
     & $winps -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File $guard
     if ($LASTEXITCODE -ne 0) { throw 'Private empty-root guard failed.' }
     Write-Host "Live acceptance revision=$reviewed root=$root port=15432"
-    if ((Read-Host 'Type LIVE to approve disposable PostgreSQL V1 acceptance') -cne 'LIVE') { throw 'Live acceptance declined.' }
+    if ((Read-Host 'Type LIVE to approve disposable PostgreSQL V1 acceptance') -cne 'LIVE') {
+        throw 'Live acceptance declined.'
+    }
     & $winps -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File $runner -ExpectedRevision $reviewed -ApproveLive
     if ($LASTEXITCODE -ne 0) { throw 'Acceptance failed. Preserve the private artifacts and reported lifecycle.' }
 }
 ```
 
-### ENTER ONLY WHEN PROMPTED
+### Responses and expected output
 
-- `COMMIT` approves the reviewed three-file commit.
-- The recorded incident UUID is requested only when resuming after the archive move. Enter the exact UUID displayed by initial verification.
-- `ARCHIVE` approves the displayed move and fresh-root creation. A collision blocks the move. The historical archives and Maven cache stay in place.
-- `CREATE` approves protected empty-root creation after the incident archive has been independently verified.
-- `LIVE` approves the runner's synthetic credentials and TLS, two disposable starts, V1 migration and fixtures, JDBC, backup, restore and shutdown. The owner command retains the final stopped root.
+- `COMMIT` approves the eight displayed paths. It is requested only before committing.
+- `ARCHIVE` approves moving the verified stopped run and creating its replacement empty root.
+- `CREATE` is requested only to resume after the stopped archive exists and the canonical root is absent.
+- `LIVE` separately approves a new disposable run, its two starts, migration, fixtures, JDBC operations, dump, restore and guarded shutdown.
 
-### EXPECTED OUTPUT — DO NOT EXECUTE
+Expected output below is non-executable. Resource progress, process IDs and report timestamps vary.
 
 ```text
-PASS clean private revision=<reviewed full commit SHA>
-PASS retained root verified stopped run=<current incident UUID>
-ARCHIVED initialized run=<current incident UUID>
-PASS fresh protected root prepared from run=<current incident UUID>
+PASS clean private revision=<reviewed full revision>
+PASS retained root verified stopped run=321fa2be-d396-4f47-bb1e-a612f66e12da
+ARCHIVED initialized run=321fa2be-d396-4f47-bb1e-a612f66e12da
+PASS fresh protected root prepared from run=321fa2be-d396-4f47-bb1e-a612f66e12da
 Private empty root and proposed listener ports verified.
-RESOURCE stabilization started interval_s=5 deadline_s=180
-RESOURCE elapsed_s=<seconds> available_mib=<MiB> pages_input_per_sec=<rate> commit_pct=<percent> consecutive=1/2
-RESOURCE elapsed_s=<seconds> available_mib=<MiB> pages_input_per_sec=<rate> commit_pct=<percent> consecutive=2/2
 PASS resource stabilization
-START verified pid=<disposable postmaster PID> elapsed_ms=<duration>
+START verified pid=<disposable PID> elapsed_ms=<duration>
 PASS authentication, authorization and constraints
+IDENTITY_RECONCILIATION request=<UUID> outcome=rolled-back
+IDENTITY_RECONCILIATION request=<UUID> outcome=committed
+IDENTITY_ACTOR_DISABLE_RACE winner=grant
+IDENTITY_ACTOR_DISABLE_RACE winner=disable
 PASS JDBC Tests run: 9, Failures: 0, Errors: 0, Skipped: 1
 STOP verified
 PASS JDBC Tests run: 1, Failures: 0, Errors: 0, Skipped: 0
-START verified pid=<restarted postmaster PID> elapsed_ms=<duration>
+START verified pid=<restarted PID> elapsed_ms=<duration>
 PASS bounded JDBC outage and restart persistence
 PASS restored history, data, audit, ownership and ACLs
 STOP verified
 RETAIN private disposable artifacts
-PASS Identity PostgreSQL V1 acceptance revision=<reviewed full commit SHA> run=<new run UUID>
+PASS Identity PostgreSQL V1 acceptance revision=<reviewed full revision> run=<new UUID>
 ```
 
-The archive and creation lines apply when those operations occur. Acceptance requires exit 0 and the final revision and new UUID corroborated by the protected root marker.
+The JDBC method order can vary. Require runner exit 0 and corroborate the final run UUID against its protected `run-id.txt`. Each live JDBC invocation writes a separate `jdbc-<UUID>` report directory under the protected run root. Share the sanitized output fields only.
 
 ### Failure and resume
 
-| Last verified operation | Owner recovery action |
+| Last verified operation | Owner action |
 | --- | --- |
-| Commit or fetch succeeded | Rerun the transfer block. A mismatch in revision, parent or paths requires review before switching. |
-| Archive succeeded and fresh-root creation failed | Keep the archive and recorded UUID. Rerun the recovery block when the canonical root is absent. If a directory is present with unexpected contents or ACLs, investigate privately before resuming. |
-| Fresh root exists and live approval was declined, or empty-root preflight failed | Resolve the prerequisite and rerun the recovery block. The existing archive and empty root are verified again. |
-| Startup gate failed after initialization with lifecycle `never-started` | Preserve the output. Read and verify the new UUID using the same procedure, then approve a separate archive only if all never-started evidence agrees. |
-| Startup or shutdown is unverified, or a database operation could have committed | Preserve the exact stage, UUID and private evidence. Reconcile ownership, process state and committed results before approving recovery. The never-started mode rejects contradictory evidence. Historical stopped verification uses `-VerifyRetainedRoot`, `-RetainedMarker` and the independently verified positive `-RetainedPid`. |
+| Commit or fetch completed | Rerun the transfer block. Review any path, revision or parent mismatch before switching. |
+| Archive moved and fresh-root creation failed | Rerun the recovery block with the canonical root absent. It verifies the exact stopped archive with historical PID 4536 before offering `CREATE`. |
+| Fresh root prepared and live approval declined | Rerun the recovery block. It verifies the existing archive, protected empty root and ports before offering `LIVE` again. |
+| Any stage in a new live run fails | Preserve the new UUID, reported stage, lifecycle, exit and private artifacts. The block is bound to the earlier incident and refuses a nonempty new root. Review the new evidence before any further action. |
+| New live run has an unverified startup or shutdown | Use the recorded PID evidence and the existing identity guard under owner control. Keep the root in place until the lifecycle is independently verified. |
+| Shutdown verified on a later incident | Use the corresponding positive historical PID and marker with the stopped-run parameters after separate review and approval. Never-started recovery applies only to a cluster independently verified never started. |
 
-The archive contains its original configuration and absolute paths and stays stopped. The procedure checks protected filesystem metadata and the run markers and leaves retained credentials unread. A process, port, ACL, control-file or archive mismatch requires private review. An earlier failure never authorizes replay of initialization, migrations or uncertain writes.
+The existing resource gates apply. They require two consecutive samples five seconds apart with at least 640 MiB available RAM, at most 50 Pages Input/sec and commit below 85%, within 180 seconds. The existing 2 GiB free-disk gate and bounded Java settings apply.
+
 
 ### Offline validation
 
@@ -238,6 +238,79 @@ Expect exit 0, the Surefire summary, the expected Flyway/pgJDBC rejection with e
 | `pg_dump` and `pg_restore` | Captured, no stdin; use a protected archive file | Dump reads the database and may leave a partial archive. Restore can commit before failure is observed. The runner compares pre-dump, post-restore source and restored snapshots and retains evidence on failure. |
 
 The restore snapshot covers V1 and fixture rows, Flyway history and checksums, audit rows, database policy, the public schema, object ownership and grants, and constraint, index and trigger definitions. Database names and OIDs differ by design. The backup is scoped to `identity` and the restore database policy is created explicitly. This workflow does not restore a cluster or test crash durability.
+
+### Delivery review and acceptance readiness
+
+**Failure A — fixture authorization.** At the failed revision, `IdentityPostgresIT.java:155` called `assignRole(ACTOR, actor, "operator", ...)` before publishing either worker. The fixture grants `identity.role.assign` to `operator`. The `grants.contains(assignmentPermission)` check in `AccessPolicy.java:46` causes the throw at line 48 for this input. The revised test checks the denial and absence of audit explicitly, then uses two distinct schema-owner-seeded actors, one per ordering. The target-disable test uses independent random subjects and the normal fixture operator. Each ordering holds the first transaction at commit, waits for PostgreSQL to identify the second backend as blocked, then releases the first. Exact persisted roles and request-scoped audit counts distinguish accepted and rejected operations.
+
+**Failure B — test expectation and transaction-manager propagation.** At the failed revision, line 140 expected the boolean SQLSTATE-chain check for `08007` to be true. The reported assertion failure establishes false. The provision and audit execute within the transaction before the proxy reaches commit. In the pre-commit branch, the proxy closes the pgJDBC connection and then throws synthetic `08007`. Spring 7.1.0 `JdbcTransactionManager` translates that to a data-access runtime exception. Its superclass tries rollback for that category, and the closed driver rejects rollback with `08003`. The rollback exception replaces the commit exception. The offline JUnit regression reproduced both the replacement and retained-`08007` paths and observed attempted auto-commit restoration. The historical report evidence supplied for this review ends at the failed assertion. It does not establish the historical mutation or audit state.
+
+The revised pre-commit branch verifies that the tagged backend is idle in an active transaction, physically closes it and invokes real pgJDBC commit on the closed connection. The post-commit branch calls real commit and then injects `08007`. Both cases require exactly one connection and one commit-boundary attempt, the expected exception category and SQLSTATE, and fresh verified runtime and observer reads for the row and audit counts. The pre-commit count is zero for each and the post-commit count is one for each. The production manager and authorization policy remain as reviewed. A closed pgJDBC connection checks its closed state before auto-commit restoration, and an open driver's false-to-true transition can issue commit. JDBC leaves active-transaction close results implementation-dependent. [Java 21 Connection contract](https://docs.oracle.com/en/java/javase/21/docs/api/java.sql/java/sql/Connection.html) · [pgJDBC 42.7.15 PgConnection](https://github.com/pgjdbc/pgjdbc/blob/REL42.7.15/pgjdbc/src/main/java/org/postgresql/jdbc/PgConnection.java)
+
+#### JDBC method coverage
+
+| Method | Evidence and prerequisites |
+| --- | --- |
+| `jdbcLifecycleHasExactlyOneAuditPerAcceptedChange` | New UUID, verified fixture operator, independent request IDs. Provision, activation, reader grant and disable commit separately. Final roles empty and total audit count four. |
+| `duplicateProvisionAndGrantHaveAUniqueWinner` | Two bounded workers, fresh UUID and separate requests. Require the unique violation SQLSTATE, committed pending state and one audit before activation. Exactly one reader grant passes, with the intended domain rejection for its duplicate and three total audits. |
+| `actorDisableSerializesWithGrantAndLaterGrantIsDenied` | Two separate seeded actors and observed PostgreSQL blocking in both orders. Explicit escalation denial, grant and disable audit by request, and fresh later rejection. |
+| `disablingTargetSerializesWithGrantAndDisabledActorLosesAuthority` | Both ordered target races on fresh subjects. Committed disable removes any granted role. The actor race separately provides disabled-actor coverage. |
+| `auditRejectionRollsBackProvisionActivationGrantAndDisable` | Fixture trigger deliberately reuses its sentinel request. Requires `P0001` at each operation and fresh reads of every preserved lifecycle state and audit total. |
+| `runtimeCannotReadAuditOrWriteCatalogAndConstraintsRejectInvalidRows` | Verified runtime connection and random pending subject for the active-role constraint. Requires `42501`, `23514` and `23503`. |
+| `connectionInterruptionRollsBackStateAndRequiredAudit` | Tagged verified pgJDBC backend, physical close before commit and fresh independently verified reconciliation. Live execution pending. |
+| `lostCommitAcknowledgementReconcilesWithoutRetry` | Same phase setup with real commit first. Checks one row, one audit and one attempt. Live execution of the tightened test pending. |
+| `outageConnectionFailsWithinDeadline` | Verified stop and port release in PowerShell, then just the outage method. Java requires both `08001` and `ConnectException` within its method deadline. Only the loopback disposable URL is supplied. Normal suite skips this method. |
+
+#### Remaining stage matrix
+
+These statuses describe the strongest evidence available for each stage. Every live check in the right-hand column is pending for the corrected revision.
+
+| Stage | Status | Implementation, observed defect and validation | Required live evidence |
+| --- | --- | --- | --- |
+| 1. Actor-disable JDBC | OWNER LIVE VALIDATION REQUIRED | Invalid fixture delegation corrected. Java compiled. Production-policy unit tests and fixture-bound ordering design reviewed. | Four observed lock orderings across actor and target tests, exact audits and later denial. |
+| 2. Connection interruption JDBC | CORRECTED AND RETESTED | Original SQLSTATE assumption disproved with real Spring transaction machinery and a controlled connection fixture. Integration suite compiled. | Closed pgJDBC session and both zero and one-row reconciliation outcomes. |
+| 3. Other JDBC regressions | OWNER LIVE VALIDATION REQUIRED | All nine definitions reviewed. Tightened unique winner and authorization assertions. Offline Identity unit suite passed. | Eight normal tests passed with only outage skipped. |
+| 4. JDBC outage | OWNER LIVE VALIDATION REQUIRED | Stopped and mode guards reviewed. Offline classifier rejects authentication, missing cause and timeout. Surefire outage-method selection and opt-in rejection exercised without opening a socket. | Refused TCP connection on 15432 after verified stop and one passing outage method. |
+| 5. Verified restart | OWNER LIVE VALIDATION REQUIRED | Existing `pg_ctl`, marker, path, process, ports, control state and resource checks retained. Orchestration exercises restart success and gate and identity failures. | The same data directory starts again with a verified postmaster and persistent TLS and marker. |
+| 6. Persistence comparison | CORRECTED AND RETESTED | Exact snapshot equality with categorized mismatch and missing/empty input rejection. Comparison fixtures passed. | Restart preserves Flyway, committed rows, rollback absence, roles, audits and object metadata. |
+| 7. Backup permissions | OWNER LIVE VALIDATION REQUIRED | Existing fixture grants CONNECT, schema USAGE and SELECT including audit and Flyway. Added preflight for the seven expected readable ordinary tables and absence of RLS on them. V1 has no sequence dependencies. | Preflight succeeds as backup role and PostgreSQL accepts the actual pg_dump lock and scans. |
+| 8. Backup execution | OWNER LIVE VALIDATION REQUIRED | PostgreSQL 18.7 utility version/help and production argument construction verified. Added strict schema selection, bounded lock wait, protected nonempty file, expected TOC entries and sanitized utility errors. Planner statistics excluded explicitly. | Custom archive created, readable TOC, and complete content demonstrated by restore and equality. |
+| 9. Restore prerequisites | OWNER LIVE VALIDATION REQUIRED | Reviewed template0, owner, role existence, source and destination names, database ACLs and public schema policy. Restore HBA intentionally admits bootstrap only. SQL metadata comparison checks the restored database grants. | Bootstrap TLS and marker verified on the newly created restore database. |
+| 10. Restore execution | OWNER LIVE VALIDATION REQUIRED | Reviewed PostgreSQL 18.7 one-transaction, exit-on-error restore and simulated arguments, sequencing and error path. | Actual zero utility exit followed by an exact destination snapshot. |
+| 11. Restored ownership and ACLs | OWNER LIVE VALIDATION REQUIRED | Default pg_restore ownership and ACL replay retained. Snapshot covers owners, ACLs and effective SQL privileges. No role or database-identity normalization beyond omitting database names and OIDs. | Restored object owners, grants and effective privileges match the source. |
+| 12. Snapshot equality | CORRECTED AND RETESTED | Categorized exact comparison, explicit catalog search path, added function definition digest and signatures, stable ordering. Counts distinguish empty data from missing sections. Comparisons cover negative probes, restart, post-restore source and restored database. | All four comparisons pass on PostgreSQL 18.7. |
+| 13. Final shutdown | OWNER LIVE VALIDATION REQUIRED | Existing guarded native shutdown followed by PID absence, PID-file removal, both ports and clean control state. Success and uncertain-stop fixtures exercised. | Final live stop verified before the revision-bound pass. |
+| 14. Acceptance reporting | CORRECTED AND RETESTED | Per-invocation protected Surefire report, freshness, test set and skip coherence. Missing, malformed, stale and secret-bearing report fixtures plus real opt-in rejection passed. Utility failures and snapshots report safe categories. | Fresh normal/outage reports and complete runner exit 0 with the same marker and revision. |
+| 15. Owner recovery and delivery | OWNER LIVE VALIDATION REQUIRED | Positive historical PID archive mode supports collisions, ACL copying and re-verification after a partial move. Commands parsed locally. No protected transfer, archive or owner operation was executed in the development workspace. | Transfer and independent revision/path checks, stopped/archive verification, separate approvals, and guarded live run. |
+
+The pre-dump source hash and both post-restore hashes cover all V1 relations with row counts, primary-key ordering, UTC timestamps, JSON serialization, nullable audit fields and Flyway checksum. The snapshot records constraints, indexes, trigger definitions and the fixture function body. The restore runs inside the same cluster, where the global roles already exist. The schema-selected custom archive does not supply cluster roles or database-level ACLs. The runner explicitly creates the destination and establishes database and public-schema privileges. Database-level HBA remains restricted to bootstrap for the verification database. [PostgreSQL 18 pg_dump](https://www.postgresql.org/docs/18/app-pgdump.html) · [PostgreSQL 18 pg_restore](https://www.postgresql.org/docs/18/app-pgrestore.html)
+
+#### Five review passes
+
+1. **Requirements and evidence.** Matched the two reported line numbers against the base commit. Separated the known assertion result from the historical transaction's unobserved durable state. Traced all nine tests and 15 remaining stages.
+2. **Technical correctness.** Inspected Java 21 JDBC semantics, pgJDBC 42.7.15, Spring 7.1.0 commit and rollback dispatch, Surefire 3.6.1 configuration and PostgreSQL 18.7 utilities. Maven 3.10.2, Flyway 12.11.0, Jackson 3.1.9 migration overrides and bounded Maven JVM options remain pinned. The configured report directory was exercised through real Surefire.
+3. **End-to-end integration.** Followed verified process startup to migration, negative probes, transactions, shutdown, outage, restart, snapshots, dump, transactional restore and final stop. Synthetic runs verified suppression of final success on blocked preflight, resource gates, identity uncertainty and failed shutdown.
+4. **Security and fault tolerance.** Reviewed the assignment and audit boundaries, commit reconciliation, least-privilege backup, boot-only restore endpoint, explicit TLS/SCRAM/channel binding, report sanitization and protected archive handling. No retained material was opened and no database was started or queried during development validation.
+5. **Delivery and efficiency.** Limited tracked edits to the eight listed paths based on the exact parent. Owner commands separately verify local and private revision, archive state and live approval. Existing unrelated work, historical archives and the owner's Maven cache stay outside delivery. Offline tooling reused existing files in a workspace scratch cache.
+
+#### Executed validation in D:\JARVIS
+
+| Command or invocation | Exit | Observed result |
+| --- | --- | --- |
+| `powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File scripts/Invoke-IdentityPostgresAcceptance.ps1 -ValidateOffline` | 1 | The workspace's default offline cache could not resolve its cached Spring Boot 4.2.0 parent by repository provenance. This occurred before any database operation. The private owner's cache was outside this check. |
+| Cached Maven 3.10.2 launcher, `-o -B -ntp -C -DforkCount=0 test`, via the runner's Java 21 invocation and workspace scratch cache | 0 | 62 Identity unit tests passed, with zero failures, errors or skips. Maven compiled `IdentityPostgresIT` with the unit test sources. |
+| Same launcher, `-Pidentity-migration-tooling -DincludeArtifactIds=flyway-maven-plugin org.apache.maven.plugins:maven-dependency-plugin:3.11.0:resolve-plugins` | 0 | Flyway tooling resolved from existing cached artifacts. |
+| Same launcher, `flyway:info` with the runner's nonexistent socket factory | 1, expected | Exact pgJDBC socket-factory rejection before socket creation. |
+| Same launcher, `-DforkCount=0 -Dtest=IdentityPostgresIT#outageConnectionFailsWithinDeadline -Djarvis.identity.acceptance=false -Djarvis.identity.acceptance.outage=true test`, with a fresh report directory | 1, expected | A fresh Surefire initialization failure confirmed exact test selection, report location and pre-connection opt-in rejection. |
+| `powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File scripts/tests/Test-IdentityPostgresAcceptance.ps1` | 0 | 18 resource cases, seven report cases, four snapshot cases, native/probe checks, started and never-started archive recovery, backup/restore argument and error fixtures, and 17 orchestration scenarios. |
+| `powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File scripts/tests/Test-IdentityPostgresProcessIdentity.ps1` | 0 | One valid and five rejected process identity cases. |
+| `python-services\ai-intelligence\.venv\Scripts\python.exe -m unittest discover -s scripts/tests -p test_foundation_contracts.py` | 0 | Seven foundation checks on Python 3.12.10. |
+| Installed `pg_dump.exe --version`, `pg_restore.exe --version` and both `--help` calls | 0 | Both utilities reported PostgreSQL 18.7. The schema, archive, TOC, exit and transaction flags were available. |
+| Installed `pg_restore.exe --list` on a synthetic XML file | 1, expected | The actual utility rejected invalid archive input without a database connection. |
+| Windows PowerShell AST parsing for both owner blocks, `git.exe ls-remote D:\JARVIS HEAD`, and scoped `git diff --check` | 0 | Both blocks parsed and the local Git transport returned the expected base. The scoped diff passed whitespace validation. The protected transfer requires the owner. |
+
+The scratch Maven cache combined existing local artifacts and matched their cached mirror ID. No dependency versions changed and no dependencies were downloaded. The final bounded offline gate passed at 1,827 and 1,824 MiB available, zero pages input/sec in both samples, and 75.92% and 75.89% commit. These are pre-run samples. Live PostgreSQL operations and permanent-laptop workload measurements remain pending.
+
 
 ## Historical manual procedure and acceptance criteria
 

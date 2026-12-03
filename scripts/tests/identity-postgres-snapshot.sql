@@ -1,6 +1,8 @@
 -- Called only through the runner's verified bootstrap connection.
 BEGIN ISOLATION LEVEL REPEATABLE READ, READ ONLY;
 SET LOCAL TIME ZONE 'UTC';
+SET LOCAL search_path = pg_catalog;
+\echo SNAPSHOT data
 SELECT 'role_definition', count(*), md5(string_agg(to_jsonb(t)::text, E'\n' ORDER BY role_code))
 FROM identity.role_definition t
 UNION ALL
@@ -23,32 +25,62 @@ SELECT 'flyway_schema_history', count(*), md5(string_agg(to_jsonb(t)::text, E'\n
 FROM identity.flyway_schema_history t
 ORDER BY 1;
 
-SELECT object_name, owner_name, acl
+\echo SNAPSHOT ownership
+SELECT object_kind, object_name, owner_name
 FROM (
-    SELECT nspname::text AS object_name, pg_get_userbyid(nspowner) AS owner_name,
-           ARRAY(SELECT unnest(nspacl)::text ORDER BY 1)::text AS acl
-    FROM pg_namespace WHERE nspname = 'identity'
+    SELECT 'schema' AS object_kind, nspname::text AS object_name, pg_get_userbyid(nspowner) AS owner_name
+    FROM pg_namespace WHERE nspname IN ('identity', 'public')
     UNION ALL
-    SELECT c.relname, pg_get_userbyid(c.relowner), ARRAY(SELECT unnest(c.relacl)::text ORDER BY 1)::text
+    SELECT 'relation', c.relname, pg_get_userbyid(c.relowner)
     FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'identity'
     UNION ALL
-    SELECT c.relname || '.' || a.attname, pg_get_userbyid(c.relowner), ARRAY(SELECT unnest(a.attacl)::text ORDER BY 1)::text
+    SELECT 'function', p.oid::regprocedure::text, pg_get_userbyid(p.proowner)
+    FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'identity'
+    UNION ALL
+    SELECT 'database', 'current', pg_get_userbyid(datdba)
+    FROM pg_database WHERE datname = current_database()
+) AS owners
+ORDER BY object_kind, object_name;
+
+\echo SNAPSHOT grants
+SELECT object_kind, object_name, acl
+FROM (
+    SELECT 'schema' AS object_kind, nspname::text AS object_name,
+           ARRAY(SELECT unnest(nspacl)::text ORDER BY 1)::text AS acl
+    FROM pg_namespace WHERE nspname IN ('identity', 'public')
+    UNION ALL
+    SELECT 'relation', c.relname, ARRAY(SELECT unnest(c.relacl)::text ORDER BY 1)::text
+    FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'identity'
+    UNION ALL
+    SELECT 'column', c.relname || '.' || a.attname, ARRAY(SELECT unnest(a.attacl)::text ORDER BY 1)::text
     FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid JOIN pg_namespace n ON n.oid = c.relnamespace
     WHERE n.nspname = 'identity' AND a.attacl IS NOT NULL
     UNION ALL
-    SELECT p.proname, pg_get_userbyid(p.proowner), ARRAY(SELECT unnest(p.proacl)::text ORDER BY 1)::text
+    SELECT 'function', p.oid::regprocedure::text, ARRAY(SELECT unnest(p.proacl)::text ORDER BY 1)::text
     FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'identity'
+    UNION ALL
+    SELECT 'database', 'current', ARRAY(SELECT unnest(datacl)::text ORDER BY 1)::text
+    FROM pg_database WHERE datname = current_database()
 ) AS objects
-ORDER BY object_name;
+ORDER BY object_kind, object_name, acl;
 
-SELECT n.nspname, pg_get_userbyid(n.nspowner),
-       ARRAY(SELECT unnest(n.nspacl)::text ORDER BY 1)::text
-FROM pg_namespace n WHERE n.nspname = 'public';
-
+\echo SNAPSHOT metadata
 -- Compare database-level policy without comparing database names or OIDs.
-SELECT pg_get_userbyid(datdba), pg_encoding_to_char(encoding), datlocprovider, datcollate, datctype,
-       ARRAY(SELECT unnest(datacl)::text ORDER BY 1)::text
+SELECT pg_encoding_to_char(encoding), datlocprovider, datcollate, datctype
 FROM pg_database WHERE datname = current_database();
+
+SELECT c.relname, a.attname, format_type(a.atttypid, a.atttypmod), a.attnotnull,
+       a.attidentity, a.attgenerated, pg_get_expr(d.adbin, d.adrelid)
+FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+JOIN pg_attribute a ON a.attrelid = c.oid
+LEFT JOIN pg_attrdef d ON d.adrelid = c.oid AND d.adnum = a.attnum
+WHERE n.nspname = 'identity' AND c.relkind = 'r' AND a.attnum > 0 AND NOT a.attisdropped
+ORDER BY c.relname, a.attnum;
+
+SELECT p.oid::regprocedure::text, md5(pg_get_functiondef(p.oid))
+FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+WHERE n.nspname = 'identity'
+ORDER BY 1;
 
 SELECT c.relname, k.conname, pg_get_constraintdef(k.oid)
 FROM pg_constraint k JOIN pg_class c ON c.oid = k.conrelid
@@ -67,6 +99,7 @@ JOIN pg_namespace n ON n.oid = c.relnamespace
 WHERE n.nspname = 'identity' AND NOT t.tgisinternal
 ORDER BY c.relname, t.tgname;
 
+\echo SNAPSHOT privileges
 SELECT r.rolname, has_database_privilege(r.oid, current_database(), 'CONNECT'),
        has_database_privilege(r.oid, current_database(), 'TEMPORARY'),
        has_schema_privilege(r.oid, 'identity', 'USAGE'),
