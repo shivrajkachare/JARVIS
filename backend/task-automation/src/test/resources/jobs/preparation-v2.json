@@ -1,0 +1,51 @@
+{
+  "request": {
+    "schemaVersion": 2,
+    "context": {
+      "schemaVersion": 1,
+      "opportunityId": "00000000-0000-4000-8000-000000000001",
+      "revision": 3,
+      "profileId": "00000000-0000-4000-8000-000000000002",
+      "kind": "APPLICATION",
+      "recipientId": null,
+      "employer": "Example Labs",
+      "title": "Platform Engineer",
+      "requiredSkills": [
+        "java",
+        "python"
+      ]
+    },
+    "preferredSkills": [
+      "go",
+      "sql"
+    ],
+    "minimumMonths": 24
+  },
+  "profileVersion": "00000000-0000-4000-8000-000000000003",
+  "requiredEvidence": {
+    "java": "00000000-0000-4000-8000-000000000004"
+  },
+  "missingRequired": [
+    "python"
+  ],
+  "preferredEvidence": {
+    "sql": "00000000-0000-4000-8000-000000000005"
+  },
+  "missingPreferred": [
+    "go"
+  ],
+  "verifiedMonths": 18,
+  "experienceEvidence": "00000000-0000-4000-8000-000000000006",
+  "experienceStatus": "BELOW_REQUIREMENT",
+  "resumeSuggestions": [
+    {
+      "skill": "java",
+      "evidenceId": "00000000-0000-4000-8000-000000000004"
+    },
+    {
+      "skill": "sql",
+      "evidenceId": "00000000-0000-4000-8000-000000000005"
+    }
+  ],
+  "body": "I would like to apply for the Platform Engineer role at Example Labs. My relevant skills include java."
+}

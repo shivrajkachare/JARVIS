@@ -21,6 +21,8 @@ class VerifiedProfile:
     profile_id: UUID
     version: UUID
     skills: tuple[VerifiedSkill, ...] = field(repr=False)
+    verified_months: int | None = None
+    experience_evidence: UUID | None = field(default=None, repr=False)
 
 
 _FIELDS = {"schemaVersion", "opportunityId", "revision", "profileId", "kind", "recipientId",
@@ -53,8 +55,8 @@ def _skill(value: object) -> str:
     return value
 
 
-def prepare_job_draft(owner: UUID, request: dict,
-                      read_verified: Callable[[UUID, UUID], VerifiedProfile | None]) -> dict:
+def _prepare_context(owner: UUID, request: dict,
+                     read_verified: Callable[[UUID, UUID], VerifiedProfile | None]) -> tuple:
     """Prepare private review text and a skill coverage breakdown using confirmed skills only."""
     if not isinstance(owner, UUID):
         raise PermissionError("Verified owner required")
@@ -94,5 +96,49 @@ def prepare_job_draft(owner: UUID, request: dict,
         "REFERRAL_REQUEST": f"Would you be comfortable considering a referral for {role}?",
     }[kind]
     facts = f" My relevant skills include {', '.join(matched)}." if matched else ""
-    return {"request": {**request, "requiredSkills": list(skills)}, "profileVersion": str(profile.version),
-            "evidenceBySkill": matched, "missingSkills": missing, "body": opening + facts}
+    draft = {"request": {**request, "requiredSkills": list(skills)}, "profileVersion": str(profile.version),
+             "evidenceBySkill": matched, "missingSkills": missing, "body": opening + facts}
+    return draft, profile, confirmed
+
+
+def _months(value: object) -> None:
+    if value is not None and (type(value) is not int or not 0 <= value <= 960):
+        raise ValueError("Invalid experience duration")
+
+
+def prepare_job_draft(owner: UUID, request: dict,
+                      read_verified: Callable[[UUID, UUID], VerifiedProfile | None]) -> dict:
+    if type(request) is not dict or type(request.get("schemaVersion")) is not int:
+        raise ValueError("Invalid request version")
+    if request["schemaVersion"] == 1:
+        return _prepare_context(owner, request, read_verified)[0]
+    if request["schemaVersion"] != 2 or request.keys() != {"schemaVersion", "context", "preferredSkills", "minimumMonths"}:
+        raise ValueError("Invalid matching request")
+    preferred = request["preferredSkills"]
+    minimum = request["minimumMonths"]
+    _months(minimum)
+    if type(preferred) is not list or len(preferred) > 40 or preferred != sorted({_skill(s) for s in preferred}):
+        raise ValueError("Invalid preferred skills")
+    draft, profile, confirmed = _prepare_context(owner, request["context"], read_verified)
+    if set(preferred).intersection(draft["request"]["requiredSkills"]):
+        raise ValueError("Overlapping requirement groups")
+    matched = {s: confirmed[s] for s in preferred if s in confirmed}
+    months = profile.verified_months if minimum is not None else None
+    reference = profile.experience_evidence if minimum is not None else None
+    _months(months)
+    if (months is None) != (reference is None) or reference is not None and not isinstance(reference, UUID):
+        raise ValueError("Invalid verified experience evidence")
+    if minimum is None:
+        status = "NOT_REQUESTED"
+    elif months is None:
+        status = "MISSING_EVIDENCE"
+    else:
+        status = "MEETS_REQUIREMENT" if months >= minimum else "BELOW_REQUIREMENT"
+    suggestions = [{"skill": skill, "evidenceId": ref}
+                   for group in (draft["evidenceBySkill"], matched) for skill, ref in group.items()]
+    return {"request": {**request, "context": draft["request"], "preferredSkills": list(preferred)},
+            "profileVersion": draft["profileVersion"], "requiredEvidence": draft["evidenceBySkill"],
+            "missingRequired": draft["missingSkills"], "preferredEvidence": matched,
+            "missingPreferred": [s for s in preferred if s not in matched], "verifiedMonths": months,
+            "experienceEvidence": str(reference) if reference is not None else None,
+            "experienceStatus": status, "resumeSuggestions": suggestions, "body": draft["body"]}

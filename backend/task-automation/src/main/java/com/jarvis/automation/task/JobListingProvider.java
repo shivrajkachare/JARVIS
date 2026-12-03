@@ -11,16 +11,20 @@ sealed interface JobListingProvider {
     enum Source { MANUAL, LINKEDIN, NAUKRI }
 
     record Listing(Source source, String sourceId, String employer, String requisition,
-                   String title, List<String> requiredSkills) {
+                   String title, List<String> requiredSkills, List<String> preferredSkills, Integer minimumMonths) {
+        Listing(Source source, String sourceId, String employer, String requisition, String title, List<String> requiredSkills) {
+            this(source, sourceId, employer, requisition, title, requiredSkills, List.of(), null);
+        }
         public Listing {
             Objects.requireNonNull(source);
             sourceId = identifier(sourceId);
             employer = label(employer);
             requisition = identifier(requisition).toLowerCase(Locale.ROOT);
             title = label(title);
-            if (requiredSkills == null || requiredSkills.size() > 40) throw invalid();
-            requiredSkills = requiredSkills.stream().map(JobListingProvider::skill).sorted().toList();
-            if (new HashSet<>(requiredSkills).size() != requiredSkills.size()) throw invalid();
+            requiredSkills = skills(requiredSkills);
+            preferredSkills = skills(preferredSkills);
+            if (!java.util.Collections.disjoint(requiredSkills, preferredSkills)
+                    || minimumMonths != null && (minimumMonths < 0 || minimumMonths > 960)) throw invalid();
         }
     }
 
@@ -57,6 +61,13 @@ sealed interface JobListingProvider {
     static String skill(String value) {
         String normalized = label(value).toLowerCase(Locale.ROOT);
         if (!SKILL.matcher(normalized).matches()) throw invalid();
+        return normalized;
+    }
+
+    static List<String> skills(List<String> input) {
+        if (input == null || input.size() > 40) throw invalid();
+        var normalized = input.stream().map(JobListingProvider::skill).sorted().toList();
+        if (new HashSet<>(normalized).size() != normalized.size()) throw invalid();
         return normalized;
     }
 

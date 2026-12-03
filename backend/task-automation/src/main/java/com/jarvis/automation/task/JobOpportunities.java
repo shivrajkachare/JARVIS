@@ -34,7 +34,22 @@ final class JobOpportunities {
 
     interface Authority { boolean permits(UUID owner, Operation operation, UUID target); }
     record Opportunity(UUID id, UUID owner, JobListingProvider.Listing listing, Stage stage,
-                       long revision, UUID applicationId) {}
+                       long revision, UUID applicationId) {
+        Opportunity advance(Stage next) {
+            if (!stage.permits(next)) throw Tasks.fail(Tasks.Error.CONFLICT);
+            return new Opportunity(id, owner, listing, next, revision + 1,
+                    next == Stage.PREPARING ? UUID.randomUUID() : applicationId);
+        }
+
+        JobPreparation.Request request(UUID profile, JobPreparation.Kind kind, UUID recipient) {
+            if (stage == Stage.CLOSED || stage == Stage.SUBMISSION_UNCERTAIN
+                    || kind == JobPreparation.Kind.APPLICATION && (stage == Stage.APPLIED || stage == Stage.INTERVIEW)) {
+                throw Tasks.fail(Tasks.Error.CONFLICT);
+            }
+            return new JobPreparation.Request(1, id, revision, profile, kind, recipient,
+                    listing.employer(), listing.title(), listing.requiredSkills());
+        }
+    }
     record Audit(UUID owner, UUID opportunity, long revision, Operation operation, Stage stage, Instant at) {}
     record Summary(LocalDate day, ZoneId zone, Map<Stage, Long> arrivals) {}
     private record SourceKey(UUID owner, JobListingProvider.Source source, String sourceId) {}
@@ -63,7 +78,9 @@ final class JobOpportunities {
         if (id != null) {
             var existing = owned(owner, id, Operation.READ);
             if (!existing.listing().title().equalsIgnoreCase(listing.title())
-                    || !existing.listing().requiredSkills().equals(listing.requiredSkills())) {
+                    || !existing.listing().requiredSkills().equals(listing.requiredSkills())
+                    || !existing.listing().preferredSkills().equals(listing.preferredSkills())
+                    || !Objects.equals(existing.listing().minimumMonths(), listing.minimumMonths())) {
                 throw Tasks.fail(Tasks.Error.CONFLICT);
             }
             if (previous == null) {
@@ -87,9 +104,7 @@ final class JobOpportunities {
     synchronized Opportunity track(UUID owner, UUID id, long revision, Stage next) {
         var current = owned(owner, id, Operation.TRACK);
         if (current.revision() != revision) throw Tasks.fail(Tasks.Error.STALE);
-        if (!current.stage().permits(next)) throw Tasks.fail(Tasks.Error.CONFLICT);
-        UUID application = next == Stage.PREPARING ? UUID.randomUUID() : current.applicationId();
-        var changed = new Opportunity(id, owner, current.listing(), next, revision + 1, application);
+        var changed = current.advance(next);
         audit(changed, Operation.TRACK);
         opportunities.put(id, changed);
         return changed;
@@ -98,13 +113,7 @@ final class JobOpportunities {
     synchronized JobPreparation.Request prepare(UUID owner, UUID id, UUID profile, JobPreparation.Kind kind,
                                                 UUID recipient) {
         var current = owned(owner, id, Operation.PREPARE);
-        if (current.stage() == Stage.CLOSED || current.stage() == Stage.SUBMISSION_UNCERTAIN
-                || (kind == JobPreparation.Kind.APPLICATION && (current.stage() == Stage.APPLIED || current.stage() == Stage.INTERVIEW))) {
-            throw Tasks.fail(Tasks.Error.CONFLICT);
-        }
-        var listing = current.listing();
-        return new JobPreparation.Request(1, id, current.revision(), profile, kind, recipient,
-                listing.employer(), listing.title(), listing.requiredSkills());
+        return current.request(profile, kind, recipient);
     }
 
     synchronized Tasks.Receipt requestReview(UUID owner, JobPreparation.Request request, JobPreparation.Draft draft,
