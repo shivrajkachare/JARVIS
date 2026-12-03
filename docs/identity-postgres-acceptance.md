@@ -2,153 +2,264 @@
 
 ## Resume V1 as the private checkout owner
 
-Use ordinary Windows PowerShell under the approved local SID ending in 1003. The owner confirmed the private checkout at `C:\Users\91883_fguq5ef\Documents\JARVIS-isolated`. At revision `ef331cf5ad47b9da03490e31d5d2e99a6a33bb8e`, offline Maven and Flyway checks, TLS preparation and cluster initialization passed. The runner reported a startup timeout, while the log showed readiness and the owner independently verified PID 15492 using the isolation guard. The owner then verified fast shutdown, PID exit, PID-file removal, both proposed ports free and clean control state. No application migration or fixture SQL ran. The stopped root is still retained. The runner takes fresh resource samples.
+The owner reported that revision `411b22dcbd35162460ec022b4ed442004b1c04ef` started disposable PostgreSQL in 2.543 seconds, passed Flyway V1 migrate, validate and info, committed fixtures, reached a password rejection and performed verified clean shutdown. Retained run `df702b55-1b03-4617-9759-1e21ccfd04d3` used PID `9556`. Preserve the separate archive for `3d98219f-8949-4504-b56e-6625ab60efad`. The stopped run contains committed state. Its archived configuration still points to the original absolute paths. Keep it stopped and preserve its ACL.
 
-Review and transfer the runner and its fixtures at a new clean commit. Set `$reviewedRevision` to the independently verified full commit SHA from that transfer. After recovering the retained run as described below, use the existing protected owner-only checkout and empty `backend\identity-security\target\identity-postgres-acceptance` directory. Keep the current ACLs. The runner authenticates the full Windows SID, requires that same SID as checkout and root owner, checks trusted ancestors, rejects elevation, and reuses the existing isolation guard.
+The original generic error discarded the exception. A controlled Windows PowerShell 5.1 child reproduced the same generic error with 800 bytes of unwanted input. Revised diagnostics isolated an I/O exception during flush for that fixture and an I/O exception during write for a larger fixture. This establishes a failure mode consistent with the reported password rejection. The original live exception remains unknown. Windows .NET Framework creates a buffered, auto-flushing writer on redirected stdin and asynchronous task completion can carry nested exceptions. The runner uses one deadline to drive output, required input and exit, caps each capture stream at 2 Mi characters, and reports phase and exception category. `pg_ctl` retains its pipe-free lifecycle path. [Framework Process source](https://raw.githubusercontent.com/microsoft/referencesource/main/System/services/monitoring/system/diagnosticts/Process.cs) · [Framework FileStream source](https://raw.githubusercontent.com/microsoft/referencesource/main/mscorlib/system/io/filestream.cs) · [PostgreSQL 18.7 Windows launcher](https://raw.githubusercontent.com/postgres/postgres/REL_18_7/src/bin/pg_ctl/pg_ctl.c)
 
-```powershell
-Set-Location -LiteralPath 'C:\Users\91883_fguq5ef\Documents\JARVIS-isolated'
-powershell.exe -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File .\scripts\Invoke-IdentityPostgresAcceptance.ps1 -ExpectedRevision $reviewedRevision -ApproveLive
-```
+Windows libpq obtains its default PostgreSQL profile path through the shell API. The runner disables client certificates for this SCRAM profile and explicitly points password and revocation-file lookups to absent paths under the private disposable root. TLS still requires the disposable CA and hostname validation. [Windows libpq defaults](https://raw.githubusercontent.com/postgres/postgres/REL_18_7/src/interfaces/libpq/fe-connect.c) · [libpq TLS configuration](https://raw.githubusercontent.com/postgres/postgres/REL_18_7/src/interfaces/libpq/fe-secure-openssl.c)
 
-`-ApproveLive` authorizes temporary synthetic secrets and TLS, initialization, two verified starts, V1 DDL and fixture writes, bounded interruption and commit fault simulation, backup, restore and shutdown. It also authorizes a process-only script policy for the invocation shown. Obtain a separate exact-root cleanup approval to add `-CleanupRoot 'C:\Users\91883_fguq5ef\Documents\JARVIS-isolated\backend\identity-security\target\identity-postgres-acceptance'` to that invocation. Without it, the runner retains the stopped cluster, keys and dump privately. The switch authorizes cleanup on success only. Reprovision an empty approved root before a new run if it was removed. Never run Maven clean while acceptance artifacts exist.
+Connection-level rejection now uses `psql -X -w -c '\q'` with no redirected SQL input. PostgreSQL initializes the connection before dispatching the command and reports initial connection failure as exit 2. Because `hostaddr` is explicit, the error prefix uses `127.0.0.1` even when TLS verifies the different hostname `localhost`. Each probe requires the exact endpoint and diagnostic for the intended failure. SQL probes use checked stdin scripts and require the session marker, the expected SQLSTATE, explicit rollback and the end-of-script marker. They suppress psql stop-on-error for the single probe statement so a statement rejection cannot race with pipe flushing. Both positive and negative SQL scripts must exit 0 after reaching the completion marker. A fixture snapshot must match before and after negative SQL. [psql 18 manual](https://www.postgresql.org/docs/18/app-psql.html) · [18.7 startup](https://raw.githubusercontent.com/postgres/postgres/REL_18_7/src/bin/psql/startup.c) · [18.7 libpq connection diagnostics](https://raw.githubusercontent.com/postgres/postgres/REL_18_7/src/interfaces/libpq/fe-connect.c)
 
-The preflight requires PostgreSQL 18.7 binaries in the installation used by the guard, Git's OpenSSL 3, `JAVA_HOME` for JDK 21, the cached pinned Maven Wrapper 3.10.2 distribution, and offline Identity, Surefire, dependency plugin and Flyway dependencies. Maven writes into the private module's ignored `target\maven-repository` and reads the owner's `.m2\repository` as a tail. If needed, copy an owner-reviewed Maven Central cache, including its provenance metadata, from the primary checkout into the private module's cache before starting. A cache miss stops before provisioning. The runner does not download or alter repository provenance. It resolves the plugin and invokes an intentional pgJDBC socket-factory failure to verify the Flyway goal is executable offline before any database socket can open. The runner requires at least 2 GiB of free disk for the cluster and backup, 640 MiB available RAM, pages input/s at most 50 and commit below 85% on both samples. It uses one 192 MiB Maven/test JVM at a time and verifies IPv4 and IPv6 exclusions for both proposed ports.
+### EXECUTE THIS COMMAND
 
-Expect sanitized `CHECK`, `RESOURCE`, `START` and `STOP` records. Exit 0 requires the final `PASS Identity PostgreSQL V1 acceptance` line with the exact revision and run marker. Resource reporting includes startup duration, postmaster working set and lifetime peak, cumulative CPU and peak sampled CPU share of host capacity. The report covers the postmaster process. The V1 tests exercise exact TLS/SCRAM identity, scoped roles, migration history, denied auth and access, constraints, concurrent grants/disable, required-audit rollback, tagged client interruption, synthetic lost commit acknowledgment with fresh-session reconciliation, JDBC outage, restart persistence and logical restore within the disposable cluster.
-
-Exit 1 reports a stage, reason and lifecycle. A write failure or timeout can represent a committed operation. Preserve the run and reconcile it before authorizing another attempt. The fixture injects SQLSTATE 08007 after a real commit and separately closes the tagged connection before commit. It checks the expected state and request-scoped audit via new verified sessions. A real connection-loss incident remains separate. If startup or process identity is uncertain, the runner executes no SQL or shutdown request against that process. Review the private marker, server log, postmaster metadata and listener ownership as the owner. Before a separate recovery shutdown, independently rerun the existing guard with `-VerifyRunning` and verify the exact PID, directory and port. Any unverified shutdown or unexpected artifact blocks cleanup. Keep retained logs, dump and keys inside the private root.
-
-The retained `recovery.dpapi` bundle contains generated credentials encrypted for the approved Windows user. Its DPAPI entropy is the ASCII UUID in `run-id.txt`. Any separately approved forensic recovery must use the same owner and verified disposable endpoint and keep decrypted values in memory. Keep `bootstrap.pw` limited to initialization and clear decrypted process inputs on exit.
-
-### Recover the stopped run and start a fresh acceptance
-
-Windows PostgreSQL 18.7 launches the postmaster through a background command shell and explicitly inherits the controller's standard handles. Even with `-l`, the shell can keep a redirected pipe open after the controller exits. The synthetic Windows regression reproduced that behavior. The old timeout message cannot identify which wait expired in the live run. The corrected runner creates no redirected pipes for `pg_ctl` start or stop, checks the direct exit code within the existing deadline, retains server output in the private log, and still requires process and listener identity before SQL. Captured native commands distinguish `native-process-timeout`, `native-stream-timeout` and `native-stdin-timeout`. Restart uses verified shutdown, the outage probe and the same guarded startup. [PostgreSQL 18.7 Windows launcher source](https://raw.githubusercontent.com/postgres/postgres/REL_18_7/src/bin/pg_ctl/pg_ctl.c)
-
-After the verified local transfer below, obtain separate approval to move the exact retained root to the archive path, create the new root with the existing ACL, and run live acceptance. The historical PID is `15492`. The owner confirmed it exited, the PID file was removed, the two proposed ports were free, and cluster control state was clean. Recovery subsequently stopped before moving files.
-
-The retained verifier identifies the registered PostgreSQL service by its service name, exact executable and data paths, NetworkService account, and session-zero process tree. It accepts the CIM SID lookup's explicit access-denied result only for that corroborated tree. Conflicting ownership, inaccessible shells, shell launch payloads, and uncertain or changing process identities block recovery. Close other acceptance shells and owner-controlled background launchers throughout the sequence. The two evidence snapshots bracket the previous-PID, PID-file, proposed port and cluster control checks. [Windows process properties and PID reuse](https://learn.microsoft.com/windows/win32/cimwin32prov/win32-process)
-
-In ordinary Windows PowerShell as the private checkout owner, continue in the same session used for transfer. Run the first block and use its output to obtain the exact-path approvals.
+Use ordinary Windows PowerShell 5.1 in the approved owner account with SID ending in 1003. The block can start from any directory and defines its own variables. Review the complete staged diff before authorizing the commit. It transfers locally and checks the commit, parent, file list and detached private HEAD. If the same commit already exists at primary HEAD, the block verifies it and continues without committing again.
 
 ```powershell
 $ErrorActionPreference = 'Stop'
-Set-Location -LiteralPath 'C:\Users\91883_fguq5ef\Documents\JARVIS-isolated'
-$marker = [guid]'3d98219f-8949-4504-b56e-6625ab60efad'
-$root = Join-Path (Get-Location).Path 'backend\identity-security\target\identity-postgres-acceptance'
+$primary = 'D:\JARVIS'
+$private = 'C:\Users\91883_fguq5ef\Documents\JARVIS-isolated'
+$base = '411b22dcbd35162460ec022b4ed442004b1c04ef'
+$paths = @(
+    'docs/identity-postgres-acceptance.md',
+    'scripts/Invoke-IdentityPostgresAcceptance.ps1',
+    'scripts/tests/Test-IdentityPostgresAcceptance.ps1',
+    'scripts/tests/identity-postgres-snapshot.sql'
+)
+function Invoke-OwnerGit {
+    & git.exe @args
+    if ($LASTEXITCODE -ne 0) { throw "Git failed with exit $LASTEXITCODE." }
+}
+Set-Location -LiteralPath $primary
+$reviewed = (Invoke-OwnerGit rev-parse HEAD).Trim()
+if ($reviewed -ceq $base) {
+    if (Invoke-OwnerGit diff --cached --name-only) { throw 'Review the existing Git index first.' }
+    Invoke-OwnerGit add -- $paths
+    $staged = @(Invoke-OwnerGit diff --cached --name-only)
+    if ($staged.Count -ne $paths.Count -or (Compare-Object $paths $staged -CaseSensitive)) {
+        throw 'Unexpected staged paths.'
+    }
+    Invoke-OwnerGit diff --cached --check
+    Invoke-OwnerGit --no-pager diff --cached
+    if ((Read-Host 'Type COMMIT to commit the displayed Identity changes') -cne 'COMMIT') {
+        throw 'Commit declined. Reviewed changes remain staged.'
+    }
+    Invoke-OwnerGit commit -m 'Correct Identity PostgreSQL acceptance process and probe handling'
+    $reviewed = (Invoke-OwnerGit rev-parse HEAD).Trim()
+}
+if ($reviewed -cnotmatch '^[0-9a-f]{40}$' -or
+    (Invoke-OwnerGit rev-list --parents -n 1 $reviewed).Trim() -cne "$reviewed $base") {
+    throw 'Unexpected delivery revision or parent.'
+}
+$delivery = @(Invoke-OwnerGit diff-tree --no-commit-id --name-only -r $reviewed)
+if ($delivery.Count -ne $paths.Count -or (Compare-Object $paths $delivery -CaseSensitive)) {
+    throw 'Unexpected paths in the delivery commit.'
+}
+Set-Location -LiteralPath $private
+if (Invoke-OwnerGit status --porcelain --untracked-files=all) { throw 'Private checkout has pending changes.' }
+$privateHead = (Invoke-OwnerGit rev-parse HEAD).Trim()
+if ($privateHead -cne $reviewed) {
+    if ($privateHead -cne $base) { throw 'Unexpected private checkout revision.' }
+    Invoke-OwnerGit fetch $primary $reviewed
+    if ((Invoke-OwnerGit rev-parse FETCH_HEAD).Trim() -cne $reviewed -or
+        (Invoke-OwnerGit rev-list --parents -n 1 FETCH_HEAD).Trim() -cne "$reviewed $base") {
+        throw 'Fetched commit or parent did not match.'
+    }
+    $fetched = @(Invoke-OwnerGit diff-tree --no-commit-id --name-only -r FETCH_HEAD)
+    if ($fetched.Count -ne $paths.Count -or (Compare-Object $paths $fetched -CaseSensitive)) {
+        throw 'Unexpected paths in the fetched commit.'
+    }
+    Invoke-OwnerGit switch --detach $reviewed
+}
+if ((Invoke-OwnerGit rev-parse HEAD).Trim() -cne $reviewed -or
+    (Invoke-OwnerGit status --porcelain --untracked-files=all)) { throw 'Private checkout verification failed.' }
+$branch = & git.exe symbolic-ref -q HEAD
+if ($LASTEXITCODE -ne 1 -or $branch) { throw 'Private checkout is not detached.' }
+Write-Host "PASS clean private revision=$reviewed"
+$delivery
+```
+
+If a prior attempt staged the exact delivery and commit was declined, review the staged diff again before committing. From `D:\JARVIS`, run `git diff --cached --check`, `git diff --cached --name-only` and `git --no-pager diff --cached`. After confirming the exact four paths above and giving explicit approval, run `git commit -m 'Correct Identity PostgreSQL acceptance process and probe handling'` once. Then rerun the transfer block. If transfer fails after commit, rerun the block with the same primary HEAD. If verification fails, preserve both worktrees and inspect the revision or path mismatch before switching.
+
+### EXECUTE THIS COMMAND AFTER TRANSFER
+
+This block independently checks both revisions, files, exact retained marker and PID, archive path, earlier archive preservation, and the newly created root. It requests separate owner authorization for archive and directory operations and for live execution. It preserves the populated module `target\maven-repository` cache. Keep the earlier archive and the current archive stopped. Close other owner-controlled acceptance launchers. The live preflight requires PostgreSQL 18.7, Git OpenSSL 3, Java 21, cached Maven 3.10.2, the existing offline Surefire and Flyway dependency cache, at least 2 GiB free, and two samples with at least 640 MiB RAM, at most 50 pages input/s, and commit below 85%. It checks proposed ports 15432 and 15433 and the owner-only ACL.
+
+```powershell
+$ErrorActionPreference = 'Stop'
+$private = 'C:\Users\91883_fguq5ef\Documents\JARVIS-isolated'
+$base = '411b22dcbd35162460ec022b4ed442004b1c04ef'
+$marker = [guid]'df702b55-1b03-4617-9759-1e21ccfd04d3'
+$root = Join-Path $private 'backend\identity-security\target\identity-postgres-acceptance'
 $archive = "$root-retained-$marker"
-$root
-$archive
-```
+$earlierArchive = "$root-retained-3d98219f-8949-4504-b56e-6625ab60efad"
+$runner = Join-Path $private 'scripts\Invoke-IdentityPostgresAcceptance.ps1'
+$guard = Join-Path $private 'scripts\Test-IdentityPostgresIsolation.ps1'
+$winps = Join-Path $PSHOME 'powershell.exe'
+$owner = [Security.Principal.WindowsIdentity]::GetCurrent()
+$principal = New-Object Security.Principal.WindowsPrincipal($owner)
+if ($owner.User.Value -cne 'S-1-5-21-890633225-1721427979-33934754-1003' -or
+    $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { throw 'Use the ordinary approved owner account.' }
 
-After the exact-path approvals and separate live approval, run the next block. Stop on any unexpected prompt, failure or missing expected output. Keep the archive stopped because its configuration contains the original absolute paths. The populated Maven cache stays in its existing sibling directory. Never run Maven clean while either root exists.
+function Invoke-OwnerGit {
+    & git.exe @args
+    if ($LASTEXITCODE -ne 0) { throw "Git failed with exit $LASTEXITCODE." }
+}
+Set-Location -LiteralPath $private
+$reviewed = (Invoke-OwnerGit rev-parse HEAD).Trim()
+if ($reviewed -cnotmatch '^[0-9a-f]{40}$' -or $reviewed -cne (Invoke-OwnerGit -C 'D:\JARVIS' rev-parse HEAD).Trim() -or
+    (Invoke-OwnerGit rev-list --parents -n 1 HEAD).Trim() -cne "$reviewed $base" -or
+    (Invoke-OwnerGit status --porcelain --untracked-files=all)) { throw 'Verify the private transfer first.' }
+$paths = @('docs/identity-postgres-acceptance.md','scripts/Invoke-IdentityPostgresAcceptance.ps1',
+    'scripts/tests/Test-IdentityPostgresAcceptance.ps1','scripts/tests/identity-postgres-snapshot.sql')
+$delivery = @(Invoke-OwnerGit diff-tree --no-commit-id --name-only -r HEAD)
+if ($delivery.Count -ne $paths.Count -or (Compare-Object $paths $delivery -CaseSensitive)) { throw 'Unexpected private delivery paths.' }
+$branch = & git.exe symbolic-ref -q HEAD
+if ($LASTEXITCODE -ne 1 -or $branch) { throw 'Private checkout is not detached.' }
 
-```powershell
-if (Test-Path -LiteralPath $archive) { throw 'Archive destination already exists.' }
-$expectedPass = "PASS retained root verified stopped run=$marker"
-$verification = @(powershell.exe -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File .\scripts\Invoke-IdentityPostgresAcceptance.ps1 -ExpectedRevision $reviewedRevision -VerifyRetainedRoot $root -RetainedMarker $marker -RetainedPid 15492)
-$verificationExit = $LASTEXITCODE
-$verification
-if ($verificationExit -ne 0 -or $expectedPass -cnotin $verification) { throw 'Retained-run verification failed.' }
-$acl = Get-Acl -LiteralPath $root
-[IO.Directory]::Move($root, $archive)
-if ((Get-Acl -LiteralPath $archive).Sddl -cne $acl.Sddl) { throw 'Archive security descriptor changed.' }
-[void][IO.Directory]::CreateDirectory($root, $acl)
-if ((Get-Acl -LiteralPath $root).Sddl -cne $acl.Sddl) { throw 'Fresh root security descriptor differs.' }
-powershell.exe -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File .\scripts\Invoke-IdentityPostgresAcceptance.ps1 -ExpectedRevision $reviewedRevision -ApproveLive
-if ($LASTEXITCODE -ne 0) { throw 'Live run failed. Preserve both roots and review the reported stage.' }
-```
-
-Expect `PASS retained root verified stopped run=3d98219f-8949-4504-b56e-6625ab60efad` before the move. If the move succeeds and fresh root creation or verification fails, leave the archive in place and arrange owner verification of the empty root before retrying. Live success requires two verified starts, the JDBC and restore results, `STOP verified`, `RETAIN private disposable artifacts` and the final revision-bound acceptance line with the new run UUID. Omit `-CleanupRoot`.
-
-#### If process metadata is still inconclusive
-
-Keep the retained root in place. If the ordinary owner verifier reports `retained-process-evidence-unavailable`, `retained-process-identity-unresolved` or `retained-process-evidence-changed`, inspect only the registered service and candidate process metadata. Run this block in ordinary owner Windows PowerShell from the private checkout. With separate approval for read-only elevation, an administrator may repeat only this diagnostic block if visibility is insufficient. Review any full paths and command lines privately. Stop if a candidate stays unresolved. Continue the recovery sequence only after the ordinary owner verifier passes.
-
-```powershell
-$ErrorActionPreference = 'Stop'
-Get-CimInstance Win32_Service -Filter "Name='postgresql-x64-18'" -OperationTimeoutSec 8 |
-    Select-Object Name, State, StartName, ServiceType, ProcessId
-$filter = "Name='postgres.exe' OR Name='pg_ctl.exe' OR Name='cmd.exe' OR Name='services.exe'"
-Get-CimInstance Win32_Process -Filter $filter -OperationTimeoutSec 8 | ForEach-Object {
-    $owner = Invoke-CimMethod -InputObject $_ -MethodName GetOwnerSid -OperationTimeoutSec 8
-    [pscustomobject]@{
-        Name = $_.Name
-        Id = $_.ProcessId
-        Parent = $_.ParentProcessId
-        Session = $_.SessionId
-        Created = $_.CreationDate
-        OwnerLookup = $owner.ReturnValue
-        Sid = $owner.Sid
-        PathAvailable = [bool]$_.ExecutablePath
-        CommandAvailable = [bool]$_.CommandLine
-        MentionsDisposableRoot = $_.CommandLine -match 'identity-postgres-acceptance'
+function Assert-OwnerDirectory([string]$Path) {
+    $directory = Get-Item -LiteralPath $Path -Force
+    if (!$directory.PSIsContainer -or ($directory.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw 'Directory path verification failed.'
+    }
+    $security = Get-Acl -LiteralPath $Path
+    if (!$security.AreAccessRulesProtected -or
+        $security.GetOwner([Security.Principal.SecurityIdentifier]).Value -cne $owner.User.Value) {
+        throw 'Directory ownership or ACL verification failed.'
+    }
+    $allowed = @($owner.User.Value,'S-1-5-18','S-1-5-32-544')
+    foreach ($rule in $security.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])) {
+        if ($rule.AccessControlType -eq 'Allow' -and $rule.IdentityReference.Value -notin $allowed) {
+            throw 'Directory ACL grants access to an unexpected principal.'
+        }
+    }
+    $security
+}
+Assert-OwnerDirectory $private | Out-Null
+if (!(Test-Path -LiteralPath $earlierArchive -PathType Container)) { throw 'Earlier archive path needs owner verification.' }
+# Reject reparse points on the archive and root parent chain before filesystem changes.
+for ($parent = Split-Path -Parent $root; $parent; $parent = Split-Path -Parent $parent) {
+    if ((Get-Item -LiteralPath $parent -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) {
+        throw 'Reparse point in recovery path.'
     }
 }
+
+if (!(Test-Path -LiteralPath $archive)) {
+    Write-Host "Archive $root to $archive and create an empty root at $root"
+    if ((Read-Host 'Type ARCHIVE to approve this exact move and empty-root creation') -cne 'ARCHIVE') {
+        throw 'Archive declined.'
+    }
+    $check = @(& $winps -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File $runner -ExpectedRevision $reviewed -VerifyRetainedRoot $root -RetainedMarker $marker -RetainedPid 9556)
+    $code = $LASTEXITCODE
+    $check
+    if ($code -ne 0 -or "PASS retained root verified stopped run=$marker" -cnotin $check) {
+        throw 'Retained run verification failed. Preserve the root.'
+    }
+    $security = Assert-OwnerDirectory $root
+    [IO.Directory]::Move($root,$archive)
+    if ((Assert-OwnerDirectory $archive).Sddl -cne $security.Sddl) { throw 'Archive ACL changed.' }
+    [void][IO.Directory]::CreateDirectory($root,$security)
+} else {
+    $security = Assert-OwnerDirectory $archive
+    $markerPath = Join-Path $archive 'run-id.txt'
+    $markerFile = Get-Item -LiteralPath $markerPath -Force
+    if ($markerFile.PSIsContainer -or ($markerFile.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+        (Get-Content -Raw -LiteralPath $markerPath) -cne $marker.ToString()) {
+        throw 'Archive collision or marker mismatch.'
+    }
+    if (!(Test-Path -LiteralPath $root)) {
+        Write-Host "Create empty root $root using the verified archive security descriptor"
+        if ((Read-Host 'Type CREATE to approve the empty-root creation') -cne 'CREATE') {
+            throw 'Root creation declined.'
+        }
+        [void][IO.Directory]::CreateDirectory($root,$security)
+    }
+}
+if ((Assert-OwnerDirectory $root).Sddl -cne $security.Sddl -or (Get-ChildItem -LiteralPath $root -Force)) {
+    throw 'Fresh root is nonempty or its ACL differs. Preserve both roots.'
+}
+& $winps -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File $guard
+if ($LASTEXITCODE -ne 0) { throw 'Private empty-root guard failed.' }
+Write-Host "Live acceptance revision=$reviewed root=$root port=15432"
+if ((Read-Host 'Type LIVE to approve disposable PostgreSQL V1 acceptance') -cne 'LIVE') {
+    throw 'Live acceptance declined. The prepared empty root is retained.'
+}
+& $winps -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File $runner -ExpectedRevision $reviewed -ApproveLive
+if ($LASTEXITCODE -ne 0) { throw 'Live acceptance failed. Preserve both roots and the reported stage.' }
 ```
 
-### Commit and transfer the reviewed runner locally
+### ENTER ONLY WHEN PROMPTED
 
-Use owner Windows PowerShell in `D:\JARVIS`. Start with an empty Git index. Stage only the listed files and review the staged diff. Stop on any unexpected prompt. Keep the pending Task/Desktop and Kafka work outside this commit.
+| Question | Response after independent approval |
+| --- | --- |
+| Type COMMIT to commit the displayed Identity changes | `COMMIT` |
+| Type ARCHIVE to approve this exact move and empty-root creation | `ARCHIVE` |
+| Type CREATE to approve the empty-root creation | `CREATE` only if the reviewed archive already exists and the fresh root is absent |
+| Type LIVE to approve disposable PostgreSQL V1 acceptance | `LIVE` |
 
-```powershell
-Set-Location -LiteralPath 'D:\JARVIS'
-$baseRevision = '44faedc7df731670c28896fd288fd8876eb32fb8'
-if ((git rev-parse HEAD).Trim() -cne $baseRevision) { throw 'Unexpected primary revision.' }
-git diff --cached --quiet
-if ($LASTEXITCODE -ne 0) { throw 'Review the existing index before staging.' }
-$expectedPaths = @('docs/identity-postgres-acceptance.md', 'scripts/IdentityPostgresProcessIdentity.ps1',
-    'scripts/Invoke-IdentityPostgresAcceptance.ps1', 'scripts/tests/Test-IdentityPostgresAcceptance.ps1')
-git add -- $expectedPaths
-if ($LASTEXITCODE -ne 0) { throw 'Cannot stage the recovery correction.' }
-git diff --cached --check
-if ($LASTEXITCODE -ne 0) { throw 'Fix the staged diff before committing.' }
-git --no-pager diff --cached
+The runner itself is noninteractive. An unexpected prompt warrants stopping. Live approval covers temporary synthetic credentials and TLS, two verified starts, V1 DDL and fixture writes, JDBC fault simulations, backup, restore and verified shutdown. The process-only `RemoteSigned` invocation leaves machine policy intact. The procedure omits `-CleanupRoot` to retain the stopped run privately.
+
+### EXPECTED OUTPUT — DO NOT EXECUTE
+
+```text
+PASS clean private revision=<verified full commit SHA>
+PASS retained root verified stopped run=df702b55-1b03-4617-9759-1e21ccfd04d3
+Private empty root and proposed listener ports verified.
+START verified pid=<first postmaster PID> elapsed_ms=<duration>
+PASS authentication, authorization and constraints
+PASS JDBC Tests run: 9, Failures: 0, Errors: 0, Skipped: 1
+STOP verified
+PASS JDBC Tests run: 1, Failures: 0, Errors: 0, Skipped: 0
+START verified pid=<restarted postmaster PID> elapsed_ms=<duration>
+PASS bounded JDBC outage and restart persistence
+PASS restored history, data, audit, ownership and ACLs
+STOP verified
+RETAIN private disposable artifacts
+PASS Identity PostgreSQL V1 acceptance revision=<verified full commit SHA> run=<new run UUID>
 ```
 
-After explicit commit approval and staged review, transfer the exact commit locally. The private checkout must be clean.
+The retained verification line applies to the branch that performs the move. The runner also emits resource samples, process measurements, individual probe results and sanitized reconciliation outcomes. Owner acceptance requires exit 0 and the exact final revision and new UUID from the run, corroborated by the private root marker. The JDBC suite contains eight normal test methods and one outage-only method. The interrupted-client fixture closes a tagged connection before commit. The lost acknowledgment fixture commits and then injects SQLSTATE 08007. Fresh sessions reconcile state and request-scoped audit for both.
 
-```powershell
-git commit -m "Classify Windows service processes during Identity PostgreSQL recovery"
-if ($LASTEXITCODE -ne 0) { throw 'Commit failed.' }
-$reviewedRevision = (git rev-parse HEAD).Trim()
-if ($LASTEXITCODE -ne 0 -or $reviewedRevision -notmatch '^[0-9a-f]{40}$') { throw 'Cannot read the reviewed revision.' }
-Set-Location -LiteralPath 'C:\Users\91883_fguq5ef\Documents\JARVIS-isolated'
-if (git status --porcelain) { throw 'Private checkout has pending changes.' }
-if ($LASTEXITCODE -ne 0) { throw 'Cannot inspect the private checkout.' }
-git fetch 'D:\JARVIS' $reviewedRevision
-if ($LASTEXITCODE -ne 0 -or (git rev-parse FETCH_HEAD).Trim() -cne $reviewedRevision) { throw 'Transfer verification failed.' }
-if ((git rev-list --parents -n 1 FETCH_HEAD).Trim() -cne "$reviewedRevision $baseRevision") { throw 'Unexpected parent revision.' }
-$transferredPaths = @(git diff-tree --no-commit-id --name-only -r FETCH_HEAD)
-if ($LASTEXITCODE -ne 0) { throw 'Cannot inspect the transferred paths.' }
-if (Compare-Object $expectedPaths $transferredPaths -CaseSensitive) { throw 'Unexpected paths in the transferred commit.' }
-$transferredPaths
-git switch --detach $reviewedRevision
-if ($LASTEXITCODE -ne 0 -or (git rev-parse HEAD).Trim() -cne $reviewedRevision) { throw 'Private HEAD verification failed.' }
-if (git status --porcelain) { throw 'Transferred checkout has pending changes.' }
-if ($LASTEXITCODE -ne 0) { throw 'Cannot verify the transferred checkout.' }
-```
+### Failure and resume
 
-Expect the four staged paths in the transferred commit listing and a clean detached checkout at the reviewed full SHA.
+| Last verified operation | Owner recovery action |
+| --- | --- |
+| Commit succeeded and transfer failed | Rerun the transfer block with the same primary HEAD. |
+| Fetch succeeded and revision, parent or path verification failed | Preserve both worktrees. Inspect the fetched and reviewed objects before any switch. |
+| Archive succeeded and fresh-root creation failed | Preserve the archive. The second block can verify its marker and create the root under separate `CREATE` approval. If any ACL comparison failed, investigate privately before resuming. |
+| Fresh root exists and live approval was declined | Rerun the second block. The archive is reused and the empty root is rechecked. |
+| Live preflight failed before provisioning | Resolve the reported cache, port, resource or isolation prerequisite. Reuse the prepared root only after confirming it remains empty. |
+| Provisioning started or a database operation may have committed | Keep the new run and its private evidence. Reconcile the exact stage and UUID before authorizing a new run. Avoid rerunning migrations, mutations or provisioning over that root. |
+| Startup, shutdown or process ownership is uncertain | Preserve the root. In ordinary owner PowerShell from the private checkout, run `powershell.exe -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File .\scripts\Test-IdentityPostgresIsolation.ps1 -VerifyRunning` only to verify any running disposable listener. Require corroborated PID, data directory, process owner, creation time and port before separately approving recovery shutdown. A guard failure alone is insufficient evidence of shutdown. |
+| Exit or final reporting was lost | Preserve artifacts and the terminal output. Verify shutdown independently and recover the exact revision, UUID and final stage evidence before recording acceptance. Avoid repeating successful work to reconstruct a missing line. |
 
+If the retained verifier reports unresolved or changing evidence, keep the root in place. Inspect the registered PostgreSQL service and candidate process identities privately. It recognizes the NetworkService installation only with corroborating service path, account, parent tree and session-zero evidence. An unknown launcher, PID reuse, conflicting ownership, missing required metadata, unexpected ACL, reparse point, occupied port or dirty control state blocks recovery. Keep credentials, private keys and archives inside the protected checkout.
 
 ### Offline validation
 
-From the transferred private checkout in ordinary owner PowerShell, use the populated cache for the offline-only runner entry point. The command is noninteractive and takes fresh resource samples.
+From the private checkout with the populated cache, use ordinary owner Windows PowerShell and run the following separately. It does no PostgreSQL lifecycle operation or SQL. It requires the same resource samples, pinned dependencies, and an intentional nonexistent pgJDBC socket factory that fails before opening a socket.
 
 ```powershell
+Set-Location -LiteralPath 'C:\Users\91883_fguq5ef\Documents\JARVIS-isolated'
 powershell.exe -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File .\scripts\Invoke-IdentityPostgresAcceptance.ps1 -ValidateOffline
 ```
 
-Expect the offline Identity test summary, dependency resolution, and `PASS Flyway info reached the expected pgJDBC socket-factory rejection (exit 1)`. The runner itself must exit 0 and report `lifecycle=never-started`. The probe uses the same profile, V1 target, owner-role initialization and migration path as live acceptance. pgJDBC must identify the deliberately nonexistent socket factory before opening a connection. This mode performs no PostgreSQL lifecycle operation or SQL. The live entry point still requires its separate approval and all existing gates.
+Expect exit 0, the Surefire summary, the expected Flyway/pgJDBC rejection with exit 1, and `PASS offline Identity PostgreSQL tooling validation lifecycle=never-started`.
 
-At the owner-side baseline, Maven Central preparation, the eight-test Identity smoke, and Flyway plugin dependency resolution succeeded. Flyway `info` then rejected the profile's custom `flyway.jackson.version` property before reaching pgJDBC. The correction renames it to `jarvis.identity.migration.jackson.version` and retains Flyway 12.11.0, pgJDBC 42.7.15 and the Jackson 3.1.9 security overrides. The foundation suite guards project POM and profile properties against new `flyway.*` declarations. The inherited Spring Boot Flyway version remains aligned with its managed plugin and module.
+### Native call-site review
 
-The owner subsequently passed the offline Identity and Flyway checks, including the expected socket-factory rejection, at revision `ef331cf5ad47b9da03490e31d5d2e99a6a33bb8e`. Reuse the populated owner cache for the live entry point. It repeats its own dependency preflight before provisioning.
+| Call through `Invoke-Native` | Input and output | Early exit, descendants and recovery |
+| --- | --- | --- |
+| Owner Git HEAD and status, port exclusions, isolation guard, native versions, TLS/key verification, control state | Captured, no stdin | Nonzero fails. The commands are read-only. The isolation guard may invoke a synchronous compiler for the process identity helper. |
+| OpenSSL CA, CSR and certificate creation, `initdb` | Captured, no stdin; the bootstrap password file is separate | Nonzero fails. A timeout can leave partially created files or cluster state. The runner retains that root. |
+| `pg_ctl` start and stop | Uncaptured, no redirected pipes | The Windows shell can outlive the launcher and retain inherited handles. A failed or interrupted launcher leaves lifecycle evidence uncertain. The runner independently verifies the postmaster or shutdown and only terminates the direct launcher on a native deadline. |
+| Offline Surefire, plugin resolution and socket-factory probe | Captured, no stdin | Maven may write build/cache files. Surefire runs in-process. Only Flyway's explicit socket-factory rejection is expected. |
+| Flyway migrate, validate, info | Captured, no stdin | Migrating can commit before native failure. Validate and info check migration history after migrate. No stage retries writes. |
+| Positive session checks, bootstrap and fixture SQL, constraints and snapshots | Captured, required complete stdin | Positive scripts require completion evidence. Constraint probes require a verified session and the expected SQLSTATE. Connection failure, interruption or missing completion after possible writes retains the run. |
+| Five connection rejections | Captured, no stdin | Only exit 2 with the exact expected diagnostic succeeds. These probes submit no SQL, including if a connection succeeds unexpectedly. |
+| JDBC live and outage Surefire | Captured, no stdin | Live tests commit state and use fresh verified sessions to reconcile synthetic commit faults. Outage only attempts the stopped endpoint. Timeout of the live JVM can leave committed writes. |
+| `pg_dump` and `pg_restore` | Captured, no stdin; use a protected archive file | Dump reads the database and may leave a partial archive. Restore can commit before failure is observed. The runner compares pre-dump, post-restore source and restored snapshots and retains evidence on failure. |
 
-The existing Python 3.12 POC virtual environment ran `infrastructure/kafka-poc/python-client/.venv/Scripts/python.exe -B scripts/tests/test_foundation_contracts.py`. All six foundation checks passed, exit 0.
-
-Windows PowerShell 5.1 ran the test file through `Parser.ParseFile(...).GetScriptBlock()` in the existing shell. Eleven orchestration scenarios passed with exit 0, including approval and dependency rejection, startup and ownership failure, uncertain writes, and unverified shutdown. The fixture also checked native exit and timeout handling, SCRAM formatting, path and connection derivation for both checkouts, and cleanup refusal. Java 21 `javac -J-Xmx96m --release 21` compiled the extended fixture with the cached dependencies, exit 0. In that earlier sandbox run, Maven `-o -B -ntp -C -Pidentity-migration-tooling flyway:info` exited 1 while resolving the Spring Boot parent. Live PostgreSQL acceptance is pending.
+The restore snapshot covers V1 and fixture rows, Flyway history and checksums, audit rows, database policy, the public schema, object ownership and grants, and constraint, index and trigger definitions. Database names and OIDs differ by design. The backup is scoped to `identity` and the restore database policy is created explicitly. This workflow does not restore a cluster or test crash durability.
 
 ## Historical manual procedure and acceptance criteria
 

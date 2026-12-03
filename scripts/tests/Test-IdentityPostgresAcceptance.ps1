@@ -29,6 +29,76 @@ Assert-True ((Scram-Verifier 'synthetic-fixture') -match '^SCRAM-SHA-256\$4096:[
 $shell = Join-Path $PSHOME powershell.exe
 $result = Invoke-Native $fixture $shell @('-NoProfile','-Command','if ($env:PGPASSWORD -eq "fixture-only") { exit 0 }; exit 8') 10 @{ PGPASSWORD='fixture-only' }
 Assert-True ($result.Code -eq 0) 'child credential injection'
+. (Join-Path $repo 'scripts\IdentityPostgresProcessIdentity.ps1')
+$arguments = @('', 'a b', 'a"b', 'C:\folder with spaces\', 'slash\"quote', '\q')
+$line = 'fixture.exe ' + (($arguments | ForEach-Object { Quote-Native $_ }) -join ' ')
+$parsed = [JarvisWindowsCommandLine]::Split($line)
+Assert-True ($parsed.Length -eq $arguments.Count + 1) 'Windows argv count'
+for ($index = 0; $index -lt $arguments.Count; $index++) {
+    Assert-True ($parsed[$index + 1] -ceq $arguments[$index]) 'Windows argv round trip'
+}
+$startArgs = @('-NoProfile','-NonInteractive','-Command')
+$result = Invoke-Native $fixture $shell ($startArgs + 'exit 7') 10
+Assert-True ($result.Code -eq 7) 'captured native nonzero exit'
+try {
+    Invoke-Native $fixture (Join-Path $repo 'missing-fixture-executable.exe') @('secret-fixture') 5 | Out-Null
+    throw 'invalid executable accepted'
+} catch { Assert-True ($_.Exception.Message -ceq 'native-launch-failed (category=win32)') 'sanitized launch error' }
+
+$oldHost = $env:PGHOST
+$oldPassword = $env:PGPASSWORD
+try {
+    $env:PGHOST = 'forbidden-fixture-host'
+    $env:PGPASSWORD = 'forbidden-fixture-password'
+    $result = Invoke-Native $fixture $shell ($startArgs + 'if ($env:PGHOST -or $env:PGPASSWORD) { exit 9 }; exit 0') 10
+    Assert-True ($result.Code -eq 0) 'inherited PostgreSQL environment stripped'
+} finally {
+    $env:PGHOST = $oldHost
+    $env:PGPASSWORD = $oldPassword
+}
+
+$payload = ('x' * 1048576) + 'END'
+$result = Invoke-Native $fixture $shell ($startArgs + '$text = [Console]::In.ReadToEnd(); [Console]::Write("$($text.Length):$($text.EndsWith(''END''))")') 10 -InputText $payload
+Assert-True ($result.Code -eq 0 -and $result.Out -ceq "$($payload.Length):True") 'complete input through EOF'
+$result = Invoke-Native $fixture $shell ($startArgs + '[Console]::Out.Write("o" * 262144); [Console]::Error.Write("e" * 262144)') 10
+Assert-True ($result.Code -eq 0 -and $result.Out.Length -eq 262144 -and $result.Err.Length -eq 262144) 'both capture streams drained'
+try {
+    Invoke-Native $fixture $shell ($startArgs + '[Console]::Out.Write("o" * 2200000)') 10 | Out-Null
+    throw 'capture limit ignored'
+} catch { Assert-True ($_.Exception.Message -ceq 'native-stream-limit') 'capture size limit' }
+
+foreach ($case in @(
+    @{ Script='exit 2'; Text=('x' * 800); Failure='native-stdin-flush-failed' },
+    @{ Script='exit 0'; Text=$payload; Failure='native-stdin-write-failed' },
+    @{ Script='[void][Console]::In.Read(); exit 2'; Text=$payload; Failure='native-stdin-write-failed' },
+    @{ Script='Start-Sleep -Seconds 20'; Text=$payload; Failure='native-stdin-write-timeout' },
+    @{ Script='Start-Sleep -Seconds 20'; Text=('x' * 800); Failure='native-stdin-flush-timeout' }
+)) {
+    try {
+        Invoke-Native $fixture $shell ($startArgs + $case.Script) 3 -InputText $case.Text | Out-Null
+        throw 'incomplete required input accepted'
+    } catch {
+        Assert-True ($_.Exception.Message -match ('^' + $case.Failure + '(?: \(category=io(?: exit=\d+)?\))?$')) (
+            "required input outcome: $($_.Exception.Message)")
+    }
+}
+$closeSource = 'using System; using System.Runtime.InteropServices;
+public static class FixtureStdin {
+    [DllImport("kernel32.dll")] private static extern IntPtr GetStdHandle(int kind);
+    [DllImport("kernel32.dll")] private static extern bool CloseHandle(IntPtr handle);
+    public static void Close() {
+        if (!CloseHandle(GetStdHandle(-10))) throw new InvalidOperationException();
+    }
+}'
+$closeScript = "Add-Type -TypeDefinition '$closeSource'; [FixtureStdin]::Close(); Start-Sleep -Seconds 15"
+$closeArgs = @('-NoProfile','-NonInteractive','-EncodedCommand',[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($closeScript)))
+try {
+    Invoke-Native $fixture $shell $closeArgs 8 -InputText $payload | Out-Null
+    throw 'child closed stdin while still running'
+} catch {
+    Assert-True ($_.Exception.Message -ceq 'native-stdin-write-failed (category=io)') 'closed stdin before process exit'
+}
+Write-Host 'PASS native input, launch, quoting, environment and capture cases'
 try {
     Checked $fixture 'native command failure' $shell @('-NoProfile','-Command','exit 7') 10 -NoCapture | Out-Null
     throw 'nonzero exit accepted'
@@ -79,6 +149,72 @@ try {
     Remove-ApprovedRoot $fixture 'C:\unverified'
     throw 'unverified cleanup accepted'
 } catch { Assert-True ($_.Exception.Message -eq 'cleanup-prerequisite-missing') 'cleanup rejects before filesystem access' }
+
+& {
+    $run = New-Run $repo
+    $run.Lifecycle = 'running-verified'
+    $run.Passwords.wrong = 'synthetic-only'
+    function Assert-Running($Run) { $script:probeGuardCalls++ }
+    function Invoke-Native($Run, $File, $Arguments, $Seconds, $Variables, $InputText) {
+        if ($mode -eq 'connection') {
+            Assert-True (!$InputText -and $Arguments.Count -eq 5 -and
+                $Arguments[0] -ceq '-X' -and $Arguments[1] -ceq '-w' -and
+                $Arguments[2] -match '^--dbname=host=127\.0\.0\.1 hostaddr=127\.0\.0\.1 port=15432 dbname=jarvis_identity_acceptance ' -and
+                $Arguments[3] -ceq '-c' -and $Arguments[4] -ceq '\q' -and
+                $Arguments[2].Contains(' sslcertmode=disable channel_binding=require require_auth=scram-sha-256 ') -and
+                $Variables.PGPASSWORD -ceq 'synthetic-only' -and
+                $Variables.PGPASSFILE -ceq (Join-Path $Run.Root 'unused-client-password.conf') -and
+                $Variables.PGSSLCRL -ceq (Join-Path $Run.Root 'unused-client-revocations.crl')) 'connection probe target and argv'
+        } else {
+            Assert-True ($Arguments[-2] -ceq '-f' -and $Arguments[-1] -ceq '-' -and
+                $InputText.Contains($Run.Marker) -and $InputText.Contains('\echo ACCEPTANCE_SQL_COMPLETE')) 'SQL session fence'
+            if (!$case.ContainsKey('Positive')) {
+                Assert-True ($InputText -match '(?s)BEGIN;\s+\\set ON_ERROR_STOP off\s+SELECT 1;\s+\\echo ACCEPTANCE_SQLSTATE :SQLSTATE\s+\\set ON_ERROR_STOP on\s+ROLLBACK;') 'probe SQLSTATE and rollback ordering'
+            }
+        }
+        $case.Result
+    }
+    function Assert-ProbeOutcome([scriptblock]$Probe, [string]$Expected) {
+        $observed = ''
+        try { & $Probe | Out-Null } catch { $observed = $_.Exception.Message }
+        Assert-True ($observed -ceq $Expected) "probe outcome '$observed', expected '$Expected'"
+    }
+    $script:probeGuardCalls = 0
+    $mode = 'connection'
+    $reason = 'FATAL:  password authentication failed for user "identity_accept_app"'
+    $errorLine = 'psql: error: connection to server at "127.0.0.1", port 15432 failed: ' + $reason
+    foreach ($case in @(
+        @{ Result=@{Code=2;Out='';Err=$errorLine}; Expected='' },
+        @{ Result=@{Code=0;Out='';Err=''}; Expected='connection-negative-probe-unexpected-success' },
+        @{ Result=@{Code=3;Out='';Err=$errorLine}; Expected='connection-negative-probe-wrong-exit' },
+        @{ Result=@{Code=2;Out='';Err='connection timeout expired'}; Expected='connection-negative-probe-wrong-reason' },
+        @{ Result=@{Code=2;Out='';Err="unrelated TLS error`n$errorLine"}; Expected='connection-negative-probe-wrong-reason' },
+        @{ Result=@{Code=2;Out='';Err=$errorLine.Replace('15432','15433')}; Expected='connection-negative-probe-wrong-reason' }
+    )) {
+        Assert-ProbeOutcome {
+            Test-ConnectionRejection $run 'fixture rejection' $run.Db app -Reason $reason -PasswordRole wrong
+        } $case.Expected
+    }
+    Assert-True ($script:probeGuardCalls -eq 6) 'connection probes require process verification'
+    $mode = 'sql'
+    $marker = 'ACCEPTANCE_SESSION_VERIFIED'
+    $state = 'psql:<stdin>:12: ERROR:  42501: permission denied'
+    foreach ($case in @(
+        @{ Result=@{Code=0;Out="$marker`nACCEPTANCE_SQLSTATE 42501`nACCEPTANCE_SQL_COMPLETE";Err=$state}; Expected='' },
+        @{ Result=@{Code=0;Out="$marker`nACCEPTANCE_SQLSTATE 23505`nACCEPTANCE_SQL_COMPLETE";Err=$state.Replace('42501','23505')}; Expected='sql-negative-probe-unexpected-result' },
+        @{ Result=@{Code=0;Out="$marker`nACCEPTANCE_SQLSTATE 00000`nACCEPTANCE_SQL_COMPLETE";Err=''}; Expected='sql-negative-probe-unexpected-result' },
+        @{ Result=@{Code=2;Out='';Err=$state}; Expected='psql-connection-failed' },
+        @{ Result=@{Code=3;Out='ACCEPTANCE_TARGET_REJECTED';Err=$state}; Expected='sql-session-verification-failed' },
+        @{ Result=@{Code=0;Out=$marker;Err=''}; Expected='sql-input-completion-unverified'; Positive=$true },
+        @{ Result=@{Code=0;Out="$marker`n1`nACCEPTANCE_SQL_COMPLETE";Err=''}; Expected=''; Positive=$true }
+    )) {
+        Assert-ProbeOutcome {
+            $options = if ($case.ContainsKey('Positive')) { @{} } else { @{ExpectedState='42501'} }
+            Sql $run $run.Db app 'SELECT 1' @options
+        } $case.Expected
+    }
+    Write-Host 'PASS 13 connection and SQL probe classifier cases'
+}
 
 & {
     $run = New-Run $repo
@@ -198,6 +334,7 @@ foreach ($case in @(
     }
     Assert-True ($accepted -eq $case.Accept) 'strict Flyway rejection'
 }
+Write-Host 'PASS 4 Flyway rejection classifier cases'
 
 function Assert-Owner($Run, $Revision, $Cleanup) {
     if ($script:scenario -eq 'owner') { throw 'owner-checkout-or-revision-invalid' }
@@ -226,7 +363,9 @@ function Invoke-Migration($Run) {
     $script:calls.Add('migration')
     if ($script:scenario -eq 'uncertain') { throw 'timeout' }
 }
-function Test-Authentication($Run) { }
+function Test-Authentication($Run) {
+    if ($script:scenario -eq 'auth-uncertain') { throw 'native-stdin-flush-failed (category=io exit=2)' }
+}
 function Invoke-Jdbc($Run, [switch]$Outage) {
     if ($Outage) {
         Assert-True ($Run.Lifecycle -eq 'stopped-verified') 'outage requires verified shutdown'
@@ -253,6 +392,7 @@ $cases = @(
     @{ Name='identity'; Approved=$true; Code=1; Calls='provision'; Lifecycle='startup-unverified' }
     @{ Name='restart-identity'; Approved=$true; Code=1; Calls='provision,sql,migration,snapshot,stop,outage'; Lifecycle='startup-unverified' }
     @{ Name='uncertain'; Approved=$true; Code=1; Calls='provision,sql,migration,stop'; Lifecycle='stopped-verified' }
+    @{ Name='auth-uncertain'; Approved=$true; Code=1; Calls='provision,sql,migration,stop'; Lifecycle='stopped-verified' }
     @{ Name='shutdown'; Approved=$true; Code=1; Calls='provision,sql,migration,snapshot,stop'; Lifecycle='shutdown-unverified' }
 )
 foreach ($case in $cases) {
@@ -265,4 +405,4 @@ foreach ($case in $cases) {
     Assert-True ($code -eq $case.Code -and ($script:calls -join ',') -ceq $case.Calls -and
         $run.Lifecycle -ceq $case.Lifecycle -and !$run.Passwords.Count) "scenario $($case.Name)"
 }
-Write-Host "PASS $($cases.Count) orchestration scenarios plus Flyway rejection, native process, SCRAM, path and cleanup checks"
+Write-Host "PASS $($cases.Count) orchestration scenarios"

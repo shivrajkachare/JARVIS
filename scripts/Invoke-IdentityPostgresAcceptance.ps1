@@ -37,7 +37,7 @@ function Invoke-Native($Run, [string]$File, [string[]]$Arguments, [int]$Seconds,
     $info.WorkingDirectory = $Run.Module
     $info.UseShellExecute = $false
     $info.CreateNoWindow = $true
-    $info.RedirectStandardInput = !$NoCapture
+    $info.RedirectStandardInput = [bool]$InputText
     $info.RedirectStandardOutput = !$NoCapture
     $info.RedirectStandardError = !$NoCapture
     foreach ($name in @($info.EnvironmentVariables.Keys)) {
@@ -52,52 +52,126 @@ function Invoke-Native($Run, [string]$File, [string[]]$Arguments, [int]$Seconds,
     $started = $false
     $deadline = $Seconds * 1000
     $timeout = $null
+    $phase = 'launch'
+    $stdinHandle = $null
+    $inputTask = $null
+    $streams = @()
     try {
-        if (!$process.Start()) { throw 'launch-failed' }
+        if (!$process.Start()) { throw 'process-start-returned-false' }
         $started = $true
+        $phase = 'stream-open'
         if (!$NoCapture) {
-            $out = $process.StandardOutput.ReadToEndAsync()
-            $err = $process.StandardError.ReadToEndAsync()
-            if ($InputText -and !$process.StandardInput.WriteAsync($InputText).Wait(
-                [Math]::Max(0, $deadline - $clock.ElapsedMilliseconds))) {
-                $timeout = 'native-stdin-timeout'
+            foreach ($reader in @($process.StandardOutput,$process.StandardError)) {
+                $stream = @{ Reader=$reader; Buffer=[char[]]::new(4096); Text=[Text.StringBuilder]::new(); Task=$null }
+                $streams += $stream
+                $stream.Task = $reader.ReadAsync($stream.Buffer,0,$stream.Buffer.Length)
+            }
+        }
+        if ($InputText) {
+            $phase = 'stdin-write'
+            # Write UTF-8 without a preamble. Keep write, buffer flush and EOF distinct.
+            $stdinHandle = $process.StandardInput.BaseStream.SafeFileHandle
+            # A one-byte buffer avoids a synchronous buffered write inside FileStream.FlushAsync.
+            $stdin = [IO.FileStream]::new($stdinHandle,[IO.FileAccess]::Write,1,$false)
+            $bytes = [Text.Encoding]::UTF8.GetBytes($InputText)
+            $inputTask = $stdin.WriteAsync($bytes,0,$bytes.Length)
+            $flushing = $false
+        }
+        $nextCpuSample = 1000
+        while ($true) {
+            if ($inputTask -and $inputTask.IsCompleted) {
+                if ($flushing) { $phase = 'stdin-flush' } else { $phase = 'stdin-write' }
+                [void]$inputTask.GetAwaiter().GetResult()
+                if ($flushing) {
+                    $phase = 'stdin-close'
+                    $stdin.Close()
+                    $stdinHandle = $null
+                    $inputTask = $null
+                } else {
+                    $phase = 'stdin-flush'
+                    $inputTask = $stdin.FlushAsync()
+                    $flushing = $true
+                }
+            }
+            $phase = 'stream-read'
+            foreach ($stream in $streams) {
+                if ($stream.Task -and $stream.Task.IsCompleted) {
+                    $count = $stream.Task.GetAwaiter().GetResult()
+                    if (!$count) { $stream.Task = $null; continue }
+                    if ($stream.Text.Length + $count -gt 2MB) {
+                        $timeout = 'native-stream-limit'
+                        throw $timeout
+                    }
+                    [void]$stream.Text.Append($stream.Buffer,0,$count)
+                    $stream.Task = $stream.Reader.ReadAsync($stream.Buffer,0,$stream.Buffer.Length)
+                }
+            }
+            $phase = 'process-wait'
+            $exited = $process.HasExited
+            $pendingStreams = @($streams | Where-Object { $_.Task }).Count
+            if ($exited -and !$inputTask -and !$pendingStreams) { break }
+            $remaining = $deadline - $clock.ElapsedMilliseconds
+            if ($remaining -le 0) {
+                $timeout = if ($inputTask) {
+                    if ($flushing) { 'native-stdin-flush-timeout' } else { 'native-stdin-write-timeout' }
+                } elseif (!$exited) {
+                    'native-process-timeout'
+                } else { 'native-stream-timeout' }
                 throw $timeout
             }
-            $process.StandardInput.Close()
-        }
-        while ($true) {
-            $remaining = [Math]::Max(0, $deadline - $clock.ElapsedMilliseconds)
-            if ($process.WaitForExit([Math]::Min(1000,$remaining))) { break }
-            if (!$remaining) { $timeout = 'native-process-timeout'; throw $timeout }
-            if ($Run.Lifecycle -eq 'running-verified') {
+            if ($clock.ElapsedMilliseconds -ge $nextCpuSample -and $Run.Lifecycle -eq 'running-verified') {
+                $phase = 'resource-sample'
                 $postmaster = Get-Process -Id $Run.ServerPid -ErrorAction SilentlyContinue
                 if ($postmaster) { Update-CpuSample $Run $postmaster | Out-Null }
+                $nextCpuSample = $clock.ElapsedMilliseconds + 1000
+            }
+            $tasks = @($inputTask) + @($streams | ForEach-Object { $_.Task })
+            $pending = [Threading.Tasks.Task[]]@($tasks | Where-Object { $null -ne $_ })
+            if ($pending.Length) {
+                [void][Threading.Tasks.Task]::WaitAny($pending,[int][Math]::Min(50,$remaining))
+            } elseif (!$exited) {
+                [void]$process.WaitForExit([int][Math]::Min(50,$remaining))
             }
         }
         if ($NoCapture) { return @{ Code=$process.ExitCode; Out=''; Err='' } }
-        foreach ($stream in @($out,$err)) {
-            if (!$stream.Wait([Math]::Max(0, $deadline - $clock.ElapsedMilliseconds))) {
-                $timeout = 'native-stream-timeout'
-                throw $timeout
-            }
-        }
-        @{ Code=$process.ExitCode; Out=$out.Result.Trim(); Err=$err.Result.Trim() }
+        @{ Code=$process.ExitCode; Out=$streams[0].Text.ToString().Trim(); Err=$streams[1].Text.ToString().Trim() }
     } catch {
         if ($timeout) { throw $timeout }
-        throw 'native-execution-failed'
+        $exception = $_.Exception
+        while ($exception.InnerException) { $exception = $exception.InnerException }
+        $category = switch ($exception) {
+            { $_ -is [ComponentModel.Win32Exception] } { 'win32'; break }
+            { $_ -is [IO.IOException] } { 'io'; break }
+            { $_ -is [OperationCanceledException] } { 'cancelled'; break }
+            { $_ -is [InvalidOperationException] } { 'invalid-operation'; break }
+            default { 'unexpected' }
+        }
+        $exitSuffix = ''
+        try {
+            if ($started -and $process.HasExited) { $exitSuffix = " exit=$($process.ExitCode)" }
+        } catch { }
+        throw "native-$phase-failed (category=$category$exitSuffix)"
     } finally {
         # Only the direct command is owned here. Postmaster shutdown requires the running guard.
         try {
             if ($started -and !$process.HasExited) {
                 $process.Kill()
-                [void]$process.WaitForExit(3000)
+                if (!$process.WaitForExit(3000)) { Write-Host 'HOLD native launcher exit unverified' }
             }
-        } catch { }
-        $info.EnvironmentVariables.Clear()
-        $process.Dispose()
+        } catch { Write-Host 'HOLD native launcher cleanup failed' }
+        try {
+            # Never flush a failed or timed-out input stream during cleanup.
+            if ($stdinHandle) { $stdinHandle.Dispose() }
+            foreach ($stream in $streams) { $stream.Reader.Dispose() }
+        } catch { Write-Host 'HOLD native pipe cleanup failed' }
+        finally {
+            try {
+                $info.EnvironmentVariables.Clear()
+                $process.Dispose()
+            } catch { Write-Host 'HOLD native process disposal failed' }
+        }
     }
 }
-
 function Checked($Run, [string]$Label, [string]$File, [string[]]$Arguments, [int]$Seconds=30,
     [hashtable]$Variables=@{}, [switch]$NoCapture) {
     Write-Host "CHECK $Label"
@@ -572,20 +646,37 @@ function Stop-Cluster($Run) {
 
 function Connection($Run, [string]$Database, [string]$Role, [string]$HostName='127.0.0.1', [switch]$NoTls) {
     $ca = (Join-Path $Run.Root ca.crt).Replace('\','/').Replace("'","\'")
-    $transport = "sslmode=verify-full sslrootcert='$ca' channel_binding=require require_auth=scram-sha-256"
+    $transport = "sslmode=verify-full sslrootcert='$ca' sslcertmode=disable channel_binding=require require_auth=scram-sha-256"
     if ($NoTls) { $transport = 'sslmode=disable channel_binding=disable' }
     "host=$HostName hostaddr=127.0.0.1 port=15432 dbname=$Database user=identity_accept_$Role $transport connect_timeout=3 gssencmode=disable application_name=jarvis_identity_v1_runner"
 }
 
 function Client-Environment($Run, [string]$PasswordRole) {
-    $variables = @{ APPDATA=$Run.Root; LC_ALL='C' }
+    # Windows libpq resolves its default directory via SHGetFolderPath, which can ignore APPDATA.
+    $variables = @{ LC_ALL='C'; LANGUAGE='C'; PGCLIENTENCODING='UTF8'; PG_COLOR='never'
+        PGPASSFILE=(Join-Path $Run.Root 'unused-client-password.conf')
+        PGSSLCRL=(Join-Path $Run.Root 'unused-client-revocations.crl') }
     if ($PasswordRole) { $variables.PGPASSWORD = $Run.Passwords[$PasswordRole] }
     $variables
 }
 
-function Sql($Run, [string]$Database, [string]$Role, [string]$Body='', [string]$ExpectedError,
-    [string]$PasswordRole=$Role, [string]$HostName='127.0.0.1', [switch]$NoTls) {
+function Sql($Run, [string]$Database, [string]$Role, [string]$Body='',
+    [ValidatePattern('^[0-9A-Z]{5}$')][string]$ExpectedState, [switch]$AssumeOwner) {
     if ($Run.Lifecycle -ne 'running-verified') { throw 'sql-prerequisite-missing' }
+    if ($ExpectedState) {
+        # Keep psql alive to consume the whole script. Tolerate only the probe statement's
+        # error, report its SQLSTATE before ROLLBACK replaces it, then require clean completion.
+        $setup = if ($AssumeOwner) { 'SET LOCAL ROLE identity_accept_owner;' } else { '' }
+        $Body = @"
+BEGIN;
+$setup
+\set ON_ERROR_STOP off
+$Body;
+\echo ACCEPTANCE_SQLSTATE :SQLSTATE
+\set ON_ERROR_STOP on
+ROLLBACK;
+"@
+    }
     $inputSql = @"
 SELECT current_database() = '$Database'
    AND current_user = 'identity_accept_$Role'
@@ -596,23 +687,46 @@ SELECT current_database() = '$Database'
    AS acceptance_verified
 \gset
 \if :acceptance_verified
+\echo ACCEPTANCE_SESSION_VERIFIED
 $Body
+\echo ACCEPTANCE_SQL_COMPLETE
 \else
 \echo ACCEPTANCE_TARGET_REJECTED
 SELECT 1 / 0;
 \endif
 "@
-    $conn = Connection $Run $Database $Role $HostName -NoTls:$NoTls
+    $conn = Connection $Run $Database $Role
     $result = Invoke-Native $Run (Pg $Run psql) @('-X','-w','-q','-A','-t','-v','ON_ERROR_STOP=1',
-        '-v','VERBOSITY=verbose',"--dbname=$conn",'-f','-') 25 (Client-Environment $Run $PasswordRole) ($inputSql + [char]10)
-    if ($ExpectedError) {
-        if ($result.Code -eq 0 -or $result.Out -match 'ACCEPTANCE_TARGET_REJECTED' -or $result.Err -notmatch $ExpectedError) {
-            throw 'negative-probe-unexpected-result'
-        }
+        '-v','VERBOSITY=verbose',"--dbname=$conn",'-f','-') 25 (Client-Environment $Run $Role) ($inputSql + [char]10)
+    if ($result.Code -eq 2) { throw 'psql-connection-failed' }
+    $lines = @($result.Out -split '\r?\n')
+    if ($lines[0] -cne 'ACCEPTANCE_SESSION_VERIFIED') { throw 'sql-session-verification-failed' }
+    if ($result.Code -ne 0) { throw "psql-failed (exit $($result.Code))" }
+    # A zero exit on truncated stdin cannot stand in for completion of a required script.
+    if ($lines.Count -lt 2 -or $lines[-1] -cne 'ACCEPTANCE_SQL_COMPLETE') { throw 'sql-input-completion-unverified' }
+    if ($ExpectedState) {
+        $errors = [regex]::Matches($result.Err, '(?m)^psql:<stdin>:\d+: ERROR:\s+([0-9A-Z]{5}):')
+        if ($lines.Count -ne 3 -or $lines[1] -cne "ACCEPTANCE_SQLSTATE $ExpectedState" -or $errors.Count -ne 1 -or
+            $errors[0].Groups[1].Value -cne $ExpectedState) { throw 'sql-negative-probe-unexpected-result' }
         return
     }
-    if ($result.Code -ne 0) { throw "psql-failed (exit $($result.Code))" }
-    $result.Out
+    if ($lines.Count -gt 2) { $lines[1..($lines.Count - 2)] -join [Environment]::NewLine }
+}
+
+function Test-ConnectionRejection($Run, [string]$Label, [string]$Database, [string]$Role,
+    [string]$Reason, [string]$PasswordRole=$Role, [string]$HostName='127.0.0.1', [switch]$NoTls) {
+    Write-Host "CHECK $Label"
+    Assert-Running $Run
+    $conn = Connection $Run $Database $Role $HostName -NoTls:$NoTls
+    $result = Invoke-Native $Run (Pg $Run psql) @('-X','-w',"--dbname=$conn",'-c','\q') 25 (Client-Environment $Run $PasswordRole)
+    # PostgreSQL 18.7 psql exits with EXIT_BADCONN (2) before dispatching -c on initial connection failure.
+    $prefix = 'psql: error: connection to server at "127.0.0.1", port 15432 failed: '
+    if ($result.Code -eq 0) { throw 'connection-negative-probe-unexpected-success' }
+    if ($result.Code -ne 2) { throw 'connection-negative-probe-wrong-exit' }
+    if ($result.Out -or ($result.Err -replace '\r\n', "`n") -cne ($prefix + $Reason)) {
+        throw 'connection-negative-probe-wrong-reason'
+    }
+    Write-Host "PASS $Label"
 }
 
 function Initialize-Roles($Run) {
@@ -666,31 +780,43 @@ WHERE n.nspname = 'identity' AND c.relkind = 'r';
 }
 
 function Test-Authentication($Run) {
-    Sql $Run $Run.Db app | Out-Null
-    Sql $Run $Run.Foreign foreign | Out-Null
-    Sql $Run $Run.Db app -PasswordRole wrong -ExpectedError 'password authentication failed'
-    Sql $Run $Run.Db app -HostName localhost -ExpectedError 'does not match host name'
-    Sql $Run $Run.Db app -NoTls -PasswordRole '' -ExpectedError 'pg_hba\.conf rejects connection.*no encryption'
-    Sql $Run $Run.Foreign app -ExpectedError 'permission denied for database'
-    Sql $Run $Run.Db foreign -ExpectedError 'permission denied for database'
-    foreach ($sql in @('CREATE TABLE identity.denied_probe(id int)','SET ROLE identity_accept_owner',
-        'SELECT * FROM identity.flyway_schema_history')) {
-        Sql $Run $Run.Db app "BEGIN; $sql; ROLLBACK;" -ExpectedError '\b42501:'
+    Assert-Running $Run
+    foreach ($probe in @(@('application',$Run.Db,'app'),@('foreign',$Run.Foreign,'foreign'))) {
+        Write-Host "CHECK valid $($probe[0]) credentials"
+        Sql $Run $probe[1] $probe[2] | Out-Null
+        Write-Host "PASS valid $($probe[0]) credentials"
     }
+    Test-ConnectionRejection $Run 'incorrect password' $Run.Db app -PasswordRole wrong -Reason (
+        'FATAL:  password authentication failed for user "identity_accept_app"')
+    Test-ConnectionRejection $Run 'TLS hostname mismatch' $Run.Db app -HostName localhost -Reason (
+        'server certificate for "127.0.0.1" (and 1 other name) does not match host name "localhost"')
+    Test-ConnectionRejection $Run 'non-TLS connection' $Run.Db app -NoTls -PasswordRole '' -Reason (
+        'FATAL:  pg_hba.conf rejects connection for host "127.0.0.1", user "identity_accept_app", database "jarvis_identity_acceptance", no encryption')
+    $detail = 'DETAIL:  User does not have CONNECT privilege.'
+    Test-ConnectionRejection $Run 'application to foreign database' $Run.Foreign app -Reason (
+        'FATAL:  permission denied for database "jarvis_wrong_acceptance"' + "`n" + $detail)
+    Test-ConnectionRejection $Run 'foreign account to Identity database' $Run.Db foreign -Reason (
+        'FATAL:  permission denied for database "jarvis_identity_acceptance"' + "`n" + $detail)
+    $before = Snapshot $Run $Run.Db
     $probes = @(
-        @('23505',"INSERT INTO identity.role_definition VALUES ('reader')"),
-        @('23505',"INSERT INTO identity.permission_definition VALUES ('fixture.read')"),
-        @('23503',"INSERT INTO identity.role_permission VALUES ('missing','fixture.read')"),
-        @('23503',"INSERT INTO identity.role_permission VALUES ('reader','missing')"),
-        @('23514',"INSERT INTO identity.role_definition VALUES ('INVALID CODE')"),
-        @('23514',"INSERT INTO identity.permission_definition VALUES ('INVALID CODE')")
+        @('application schema create','app','42501','CREATE TABLE identity.denied_probe(id int)'),
+        @('application owner role','app','42501','SET ROLE identity_accept_owner'),
+        @('application migration history read','app','42501','SELECT * FROM identity.flyway_schema_history'),
+        @('duplicate role','migrate','23505',"INSERT INTO identity.role_definition VALUES ('reader')"),
+        @('duplicate permission','migrate','23505',"INSERT INTO identity.permission_definition VALUES ('fixture.read')"),
+        @('missing role reference','migrate','23503',"INSERT INTO identity.role_permission VALUES ('missing','fixture.read')"),
+        @('missing permission reference','migrate','23503',"INSERT INTO identity.role_permission VALUES ('reader','missing')"),
+        @('invalid role code','migrate','23514',"INSERT INTO identity.role_definition VALUES ('INVALID CODE')"),
+        @('invalid permission code','migrate','23514',"INSERT INTO identity.permission_definition VALUES ('INVALID CODE')")
     )
     foreach ($probe in $probes) {
-        Sql $Run $Run.Db migrate "BEGIN; SET LOCAL ROLE identity_accept_owner; $($probe[1]); ROLLBACK;" -ExpectedError ("\b{0}:" -f $probe[0])
+        Write-Host "CHECK $($probe[0])"
+        Sql $Run $Run.Db $probe[1] $probe[3] -ExpectedState $probe[2] -AssumeOwner:($probe[1] -eq 'migrate')
+        Write-Host "PASS $($probe[0])"
     }
+    if (!$before -or (Snapshot $Run $Run.Db) -cne $before) { throw 'negative-probes-changed-state' }
     Write-Host 'PASS authentication, authorization and constraints'
 }
-
 function Invoke-Jdbc($Run, [switch]$Outage) {
     $variables = @{ JARVIS_IDENTITY_TEST_APP_PASSWORD=$Run.Passwords.app
         JARVIS_IDENTITY_TEST_OBSERVER_PASSWORD=$Run.Passwords.observer }
@@ -728,6 +854,7 @@ function Snapshot($Run, [string]$Database) {
 }
 
 function Test-Restart($Run) {
+    Assert-Running $Run
     $before = Snapshot $Run $Run.Db
     Stop-Cluster $Run
     Invoke-Jdbc $Run -Outage
@@ -740,21 +867,27 @@ function Test-BackupRestore($Run) {
     Assert-Resources $Run
     Assert-Running $Run
     $dump = Join-Path $Run.Root identity.dump
+    if (Test-Path -LiteralPath $dump) { throw 'backup-destination-exists' }
+    $before = Snapshot $Run $Run.Db
     $source = Connection $Run $Run.Db backup
     Sql $Run $Run.Db backup 'SELECT count(*) FROM identity.flyway_schema_history;' | Out-Null
     Checked $Run 'least-privilege backup' (Pg $Run pg_dump) @('-w','--format=custom','--schema=identity',
         "--file=$dump","--dbname=$source") 60 (Client-Environment $Run backup) | Out-Null
+    Assert-Private $dump $Run.Sid -File
+    Assert-Running $Run
     Sql $Run postgres boot @"
 CREATE DATABASE $($Run.Restore) TEMPLATE template0 OWNER identity_accept_boot;
 REVOKE CONNECT, TEMPORARY ON DATABASE $($Run.Restore) FROM PUBLIC;
 GRANT CONNECT ON DATABASE $($Run.Restore) TO identity_accept_migrate, identity_accept_app, identity_accept_observer, identity_accept_backup;
 "@ | Out-Null
+    Assert-Running $Run
     $restore = Connection $Run $Run.Restore boot
     Sql $Run $Run.Restore boot 'REVOKE ALL ON SCHEMA public FROM PUBLIC;' | Out-Null
     Checked $Run 'restore archive with ownership and ACLs' (Pg $Run pg_restore) @('-w','--exit-on-error','--single-transaction',
         "--dbname=$restore",$dump) 60 (Client-Environment $Run boot) | Out-Null
-    $before = Snapshot $Run $Run.Db
-    if (!$before -or $before -cne (Snapshot $Run $Run.Restore)) { throw 'restore-snapshot-mismatch' }
+    if (!$before -or $before -cne (Snapshot $Run $Run.Db) -or $before -cne (Snapshot $Run $Run.Restore)) {
+        throw 'restore-snapshot-mismatch'
+    }
     Write-Host 'PASS restored history, data, audit, ownership and ACLs'
 }
 
@@ -778,6 +911,13 @@ function Remove-ApprovedRoot($Run, [string]$Cleanup) {
     Remove-Item -LiteralPath $Run.Root -Recurse -Force
     if (Test-Path -LiteralPath $Run.Root) { throw 'cleanup-incomplete' }
     Write-Host 'CLEANUP removed approved disposable root'
+}
+
+function Safe-FailureReason([string]$Message) {
+    if ($Message -cmatch '^(?:[a-z]+(?:-[a-z]+)+|timeout|command-failed \([a-zA-Z0-9 .,-]+ exit -?\d+\)|psql-failed \(exit \d+\)|native-[a-z-]+-failed \(category=(?:win32|io|cancelled|invalid-operation|unexpected)(?: exit=-?\d+)?\))$') {
+        return $Message
+    }
+    'prerequisite-or-operation-failed'
 }
 
 function Invoke-Acceptance($Run, [string]$Revision, [bool]$Approved, [string]$Cleanup) {
@@ -819,12 +959,9 @@ function Invoke-Acceptance($Run, [string]$Revision, [bool]$Approved, [string]$Cl
         Write-Host "PASS Identity PostgreSQL V1 acceptance revision=$Revision run=$($Run.Marker)"
         return 0
     } catch {
-        $reason = $_.Exception.Message
-        if ($reason -notmatch '^(?:[a-z]+(?:-[a-z]+)+|timeout|command-failed \([a-zA-Z0-9 .,-]+ exit -?\d+\)|psql-failed \(exit \d+\))$') {
-            $reason = 'prerequisite-or-operation-failed'
-        }
+        $reason = Safe-FailureReason $_.Exception.Message
         Write-Host "FAIL stage=$($Run.Stage) reason=$reason lifecycle=$($Run.Lifecycle)"
-        if ($Run.Stage -in @('roles','migration-and-fixtures','jdbc-and-reconciliation','backup-and-restore')) {
+        if ($Run.Stage -in @('roles','migration-and-fixtures','authentication-and-constraints','jdbc-and-reconciliation','backup-and-restore')) {
             Write-Host 'HOLD writes may have committed. Reconcile the private run before any retry.'
         }
         if ($Run.Lifecycle -eq 'running-verified') {
@@ -845,7 +982,8 @@ if ($MyInvocation.InvocationName -ne '.') {
             Write-Host 'PASS offline Identity PostgreSQL tooling validation lifecycle=never-started'
             exit 0
         } catch {
-            Write-Host "FAIL offline Identity PostgreSQL tooling validation: $($_.Exception.Message)"
+            $reason = Safe-FailureReason $_.Exception.Message
+            Write-Host "FAIL offline Identity PostgreSQL tooling validation reason=$reason"
             exit 1
         }
     }

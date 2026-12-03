@@ -1,5 +1,5 @@
 -- Called only through the runner's verified bootstrap connection.
-BEGIN READ ONLY;
+BEGIN ISOLATION LEVEL REPEATABLE READ, READ ONLY;
 SET LOCAL TIME ZONE 'UTC';
 SELECT 'role_definition', count(*), md5(string_agg(to_jsonb(t)::text, E'\n' ORDER BY role_code))
 FROM identity.role_definition t
@@ -40,6 +40,32 @@ FROM (
     FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'identity'
 ) AS objects
 ORDER BY object_name;
+
+SELECT n.nspname, pg_get_userbyid(n.nspowner),
+       ARRAY(SELECT unnest(n.nspacl)::text ORDER BY 1)::text
+FROM pg_namespace n WHERE n.nspname = 'public';
+
+-- Compare database-level policy without comparing database names or OIDs.
+SELECT pg_get_userbyid(datdba), pg_encoding_to_char(encoding), datlocprovider, datcollate, datctype,
+       ARRAY(SELECT unnest(datacl)::text ORDER BY 1)::text
+FROM pg_database WHERE datname = current_database();
+
+SELECT c.relname, k.conname, pg_get_constraintdef(k.oid)
+FROM pg_constraint k JOIN pg_class c ON c.oid = k.conrelid
+JOIN pg_namespace n ON n.oid = c.relnamespace
+WHERE n.nspname = 'identity'
+ORDER BY c.relname, k.conname;
+
+SELECT c.relname, pg_get_indexdef(c.oid)
+FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+WHERE n.nspname = 'identity' AND c.relkind = 'i'
+ORDER BY c.relname;
+
+SELECT t.tgname, t.tgenabled, pg_get_triggerdef(t.oid)
+FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid
+JOIN pg_namespace n ON n.oid = c.relnamespace
+WHERE n.nspname = 'identity' AND NOT t.tgisinternal
+ORDER BY c.relname, t.tgname;
 
 SELECT r.rolname, has_database_privilege(r.oid, current_database(), 'CONNECT'),
        has_database_privilege(r.oid, current_database(), 'TEMPORARY'),
