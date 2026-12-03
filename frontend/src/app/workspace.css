@@ -78,3 +78,17 @@
   .task-detail dd { margin-bottom: 6px; }
   .task-filters button { flex-grow: 1; }
 }
+
+/* Six workspace sections: keep navigation usable on narrow screens. */
+.workspace-nav { overflow-x: auto; overflow-y: hidden; scrollbar-width: thin; gap: 4px; }
+.workspace-nav button { flex: 0 0 auto; white-space: nowrap; }
+.feature-page audio { display: block; width: min(100%, 440px); margin-block: 12px; }
+.feature-page button:disabled { opacity: .55; cursor: not-allowed; }
+.preview-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-block: 12px; }
+.preview-card { padding: 16px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); overflow-wrap: anywhere; }
+.preview-card p { line-height: 1.6; color: var(--muted); }
+@media (max-width: 560px) {
+  .workspace-nav { padding-inline: 6px; gap: 0; }
+  .workspace-nav button { padding-inline: 10px; font-size: 12px; }
+  .feature-heading { flex-wrap: wrap; }
+}
