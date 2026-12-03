@@ -1,8 +1,11 @@
 [CmdletBinding(DefaultParameterSetName='Live')]
 param(
-    [Parameter(ParameterSetName='Live')][string]$ExpectedRevision,
+    [Parameter(ParameterSetName='Live')][Parameter(Mandatory, ParameterSetName='Retained')][string]$ExpectedRevision,
     [Parameter(ParameterSetName='Live')][switch]$ApproveLive,
     [Parameter(ParameterSetName='Live')][string]$CleanupRoot,
+    [Parameter(Mandatory, ParameterSetName='Retained')][string]$VerifyRetainedRoot,
+    [Parameter(Mandatory, ParameterSetName='Retained')][guid]$RetainedMarker,
+    [Parameter(Mandatory, ParameterSetName='Retained')][ValidateRange(1,2147483647)][int]$RetainedPid,
     [Parameter(Mandatory, ParameterSetName='Offline')][switch]$ValidateOffline
 )
 
@@ -26,16 +29,17 @@ function Quote-Native([string]$Value) {
 }
 
 function Invoke-Native($Run, [string]$File, [string[]]$Arguments, [int]$Seconds,
-    [hashtable]$Variables=@{}, [string]$InputText) {
+    [hashtable]$Variables=@{}, [string]$InputText, [switch]$NoCapture) {
+    if ($NoCapture -and $InputText) { throw 'native-input-requires-capture' }
     $info = New-Object Diagnostics.ProcessStartInfo
     $info.FileName = $File
     $info.Arguments = ($Arguments | ForEach-Object { Quote-Native $_ }) -join ' '
     $info.WorkingDirectory = $Run.Module
     $info.UseShellExecute = $false
     $info.CreateNoWindow = $true
-    $info.RedirectStandardInput = $true
-    $info.RedirectStandardOutput = $true
-    $info.RedirectStandardError = $true
+    $info.RedirectStandardInput = !$NoCapture
+    $info.RedirectStandardOutput = !$NoCapture
+    $info.RedirectStandardError = !$NoCapture
     foreach ($name in @($info.EnvironmentVariables.Keys)) {
         if ($name -match '^(PG|GIT_|FLYWAY_|JARVIS_IDENTITY_TEST_|MAVEN_|MVNW_|JAVA_TOOL_OPTIONS$|JDK_JAVA_OPTIONS$|_JAVA_OPTIONS$|CLASSPATH$|OPENSSL_)') {
             $info.EnvironmentVariables.Remove($name)
@@ -46,28 +50,40 @@ function Invoke-Native($Run, [string]$File, [string[]]$Arguments, [int]$Seconds,
     $process.StartInfo = $info
     $clock = [Diagnostics.Stopwatch]::StartNew()
     $started = $false
+    $deadline = $Seconds * 1000
+    $timeout = $null
     try {
         if (!$process.Start()) { throw 'launch-failed' }
         $started = $true
-        $out = $process.StandardOutput.ReadToEndAsync()
-        $err = $process.StandardError.ReadToEndAsync()
-        if ($InputText -and !$process.StandardInput.WriteAsync($InputText).Wait($Seconds * 1000)) { throw 'timeout' }
-        $process.StandardInput.Close()
+        if (!$NoCapture) {
+            $out = $process.StandardOutput.ReadToEndAsync()
+            $err = $process.StandardError.ReadToEndAsync()
+            if ($InputText -and !$process.StandardInput.WriteAsync($InputText).Wait(
+                [Math]::Max(0, $deadline - $clock.ElapsedMilliseconds))) {
+                $timeout = 'native-stdin-timeout'
+                throw $timeout
+            }
+            $process.StandardInput.Close()
+        }
         while ($true) {
-            $remaining = [Math]::Max(0, $Seconds * 1000 - [int]$clock.ElapsedMilliseconds)
+            $remaining = [Math]::Max(0, $deadline - $clock.ElapsedMilliseconds)
             if ($process.WaitForExit([Math]::Min(1000,$remaining))) { break }
-            if (!$remaining) { throw 'timeout' }
+            if (!$remaining) { $timeout = 'native-process-timeout'; throw $timeout }
             if ($Run.Lifecycle -eq 'running-verified') {
                 $postmaster = Get-Process -Id $Run.ServerPid -ErrorAction SilentlyContinue
                 if ($postmaster) { Update-CpuSample $Run $postmaster | Out-Null }
             }
         }
+        if ($NoCapture) { return @{ Code=$process.ExitCode; Out=''; Err='' } }
         foreach ($stream in @($out,$err)) {
-            if (!$stream.Wait([Math]::Max(0, $Seconds * 1000 - [int]$clock.ElapsedMilliseconds))) { throw 'timeout' }
+            if (!$stream.Wait([Math]::Max(0, $deadline - $clock.ElapsedMilliseconds))) {
+                $timeout = 'native-stream-timeout'
+                throw $timeout
+            }
         }
         @{ Code=$process.ExitCode; Out=$out.Result.Trim(); Err=$err.Result.Trim() }
     } catch {
-        if ($_.Exception.Message -eq 'timeout') { throw 'timeout' }
+        if ($timeout) { throw $timeout }
         throw 'native-execution-failed'
     } finally {
         # Only the direct command is owned here. Postmaster shutdown requires the running guard.
@@ -83,9 +99,9 @@ function Invoke-Native($Run, [string]$File, [string[]]$Arguments, [int]$Seconds,
 }
 
 function Checked($Run, [string]$Label, [string]$File, [string[]]$Arguments, [int]$Seconds=30,
-    [hashtable]$Variables=@{}) {
+    [hashtable]$Variables=@{}, [switch]$NoCapture) {
     Write-Host "CHECK $Label"
-    $result = Invoke-Native $Run $File $Arguments $Seconds $Variables
+    $result = Invoke-Native $Run $File $Arguments $Seconds $Variables -NoCapture:$NoCapture
     if ($result.Code -ne 0) { throw "command-failed ($Label exit $($result.Code))" }
     $result.Out
 }
@@ -385,8 +401,9 @@ function Start-Cluster($Run) {
     Assert-Ports $Run
     $Run.Lifecycle = 'startup-unverified'
     $clock = [Diagnostics.Stopwatch]::StartNew()
+    # Windows pg_ctl passes standard handles to its background launch shell.
     Checked $Run 'start disposable postmaster' (Pg $Run pg_ctl) @('-D',$Run.Data,'-l',(Join-Path $Run.Root server.log),
-        '-w','-t','30','start') 35 | Out-Null
+        '-s','-w','-t','30','start') 35 -NoCapture | Out-Null
     $Run.ServerPid = Guard $Run -Running
     $Run.CpuSample = $null
     $Run.PeakCpu = 0.0
@@ -410,10 +427,57 @@ function Assert-Stopped($Run) {
     if ($control -notmatch '(?m)^Database cluster state:\s+shut down\s*$') { throw 'shutdown-control-state-invalid' }
 }
 
+function Assert-PrivateTree($Run) {
+    $pending = New-Object 'Collections.Generic.Stack[string]'
+    $pending.Push($Run.Root)
+    while ($pending.Count) {
+        foreach ($entry in Get-ChildItem -LiteralPath ($pending.Pop()) -Force) {
+            Assert-Private $entry.FullName $Run.Sid -File:(!$entry.PSIsContainer)
+            if ($entry.PSIsContainer) { $pending.Push($entry.FullName) }
+        }
+    }
+}
+
+function Verify-RetainedRun($Run, [string]$Revision, [string]$ExactRoot, [guid]$Marker, [int]$PreviousPid) {
+    if ([IO.Path]::GetFullPath($ExactRoot) -cne $ExactRoot -or $Marker -eq [guid]::Empty) {
+        throw 'retained-path-or-marker-invalid'
+    }
+    Assert-Owner $Run $Revision $ExactRoot
+    Assert-PrivateTree $Run
+    Assert-Private $Run.Data $Run.Sid
+    Assert-Private (Join-Path $Run.Root run-id.txt) $Run.Sid -File
+    if ((Get-Content -LiteralPath (Join-Path $Run.Root run-id.txt) -Raw) -cne $Marker.ToString()) {
+        throw 'retained-marker-mismatch'
+    }
+    $configuration = Join-Path $Run.Data postgresql.conf
+    Assert-Private $configuration $Run.Sid -File
+    $markers = @(Select-String -LiteralPath $configuration -Pattern '^\s*jarvis\.acceptance_id\s*=')
+    if ($markers.Count -ne 1 -or $markers[0].Line -cne "jarvis.acceptance_id = '$Marker'") {
+        throw 'retained-config-marker-mismatch'
+    }
+
+    # A candidate may still be starting without a PID file or listener.
+    $filter = "Name='postgres.exe' OR Name='pg_ctl.exe' OR Name='cmd.exe'"
+    foreach ($candidate in Get-CimInstance Win32_Process -Filter $filter -OperationTimeoutSec 8) {
+        if (!$candidate.CommandLine -or $candidate.CommandLine -match 'identity-postgres-acceptance') {
+            throw 'retained-process-identity-unresolved'
+        }
+        if ($candidate.Name -in 'postgres.exe','pg_ctl.exe') {
+            $owner = Invoke-CimMethod -InputObject $candidate -MethodName GetOwnerSid -OperationTimeoutSec 8
+            if ($owner.ReturnValue -ne 0 -or !$owner.Sid -or $owner.Sid -eq $Run.Sid) {
+                throw 'retained-process-identity-unresolved'
+            }
+        }
+    }
+    $Run.ServerPid = $PreviousPid
+    Assert-Stopped $Run
+    Write-Host "PASS retained root verified stopped run=$Marker"
+}
+
 function Stop-Cluster($Run) {
     Assert-Running $Run
     $Run.Lifecycle = 'shutdown-unverified'
-    Checked $Run 'fast shutdown' (Pg $Run pg_ctl) @('-D',$Run.Data,'-m','fast','-w','-t','30','stop') 35 | Out-Null
+    Checked $Run 'fast shutdown' (Pg $Run pg_ctl) @('-D',$Run.Data,'-m','fast','-s','-w','-t','30','stop') 35 -NoCapture | Out-Null
     Assert-Stopped $Run
     $Run.Lifecycle = 'stopped-verified'
     Write-Host 'STOP verified'
@@ -622,19 +686,7 @@ function Remove-ApprovedRoot($Run, [string]$Cleanup) {
             ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'cleanup-unrecognized-entry' }
     }
     if ((Get-Content -LiteralPath (Join-Path $Run.Root run-id.txt) -Raw) -cne $Run.Marker) { throw 'cleanup-marker-mismatch' }
-    $dirs = New-Object 'Collections.Generic.Stack[string]'
-    $dirs.Push($Run.Root)
-    while ($dirs.Count) {
-        foreach ($entry in Get-ChildItem -LiteralPath ($dirs.Pop()) -Force) {
-            if ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'cleanup-reparse-entry' }
-            $acl = Get-Acl -LiteralPath $entry.FullName
-            if ($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $Run.Sid) { throw 'cleanup-owner-mismatch' }
-            if ($acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier]) | Where-Object {
-                $_.AccessControlType -eq 'Allow' -and $_.IdentityReference.Value -notin @($Run.Sid,'S-1-5-18','S-1-5-32-544')
-            }) { throw 'cleanup-acl-mismatch' }
-            if ($entry.PSIsContainer) { $dirs.Push($entry.FullName) }
-        }
-    }
+    Assert-PrivateTree $Run
     Assert-Stopped $Run
     Remove-Item -LiteralPath $Run.Root -Recurse -Force
     if (Test-Path -LiteralPath $Run.Root) { throw 'cleanup-incomplete' }
@@ -707,6 +759,17 @@ if ($MyInvocation.InvocationName -ne '.') {
             exit 0
         } catch {
             Write-Host "FAIL offline Identity PostgreSQL tooling validation: $($_.Exception.Message)"
+            exit 1
+        }
+    }
+    if ($PSCmdlet.ParameterSetName -eq 'Retained') {
+        try {
+            Verify-RetainedRun $run $ExpectedRevision $VerifyRetainedRoot $RetainedMarker $RetainedPid
+            exit 0
+        } catch {
+            $reason = $_.Exception.Message
+            if ($reason -notmatch '^[a-z]+(?:-[a-z]+)+$') { $reason = 'retained-verification-failed' }
+            Write-Host "FAIL retained verification reason=$reason"
             exit 1
         }
     }

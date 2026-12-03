@@ -2,7 +2,7 @@
 
 ## Resume V1 as the private checkout owner
 
-Use ordinary Windows PowerShell under the approved local SID ending in 1003. The owner confirmed the private checkout at `C:\Users\91883_fguq5ef\Documents\JARVIS-isolated` and base revision `eb948a37ae9257008ea63c36619a5430e5f27218`. The empty-root guard passed. Two resource samples showed 1,584 and 1,572 MiB available, zero pages input/s and 71% commit. The runner takes fresh samples. The Codex account ending in 1007 cannot use the private checkout.
+Use ordinary Windows PowerShell under the approved local SID ending in 1003. The owner confirmed the private checkout at `C:\Users\91883_fguq5ef\Documents\JARVIS-isolated`. At revision `ef331cf5ad47b9da03490e31d5d2e99a6a33bb8e`, offline Maven and Flyway checks, TLS preparation and cluster initialization passed. The runner reported a startup timeout, while the log showed readiness and the owner independently verified PID 15492 using the isolation guard. The owner then verified fast shutdown, PID exit, PID-file removal, both proposed ports free and clean control state. No application migration or fixture SQL ran. The stopped root is still retained. The runner takes fresh resource samples.
 
 Review and transfer the runner and its fixtures at a new clean commit. Set `$reviewedRevision` to the independently verified full commit SHA from that transfer. Use the existing protected owner-only checkout and empty `backend\identity-security\target\identity-postgres-acceptance` directory. Keep the current ACLs. The runner authenticates the full Windows SID, requires that same SID as checkout and root owner, checks trusted ancestors, rejects elevation, and reuses the existing isolation guard.
 
@@ -21,25 +21,54 @@ Exit 1 reports a stage, reason and lifecycle. A write failure or timeout can rep
 
 The retained `recovery.dpapi` bundle contains generated credentials encrypted for the approved Windows user. Its DPAPI entropy is the ASCII UUID in `run-id.txt`. Any separately approved forensic recovery must use the same owner and verified disposable endpoint and keep decrypted values in memory. Keep `bootstrap.pw` limited to initialization and clear decrypted process inputs on exit.
 
+### Recover the stopped run and start a fresh acceptance
+
+Windows PostgreSQL 18.7 launches the postmaster through a background command shell and explicitly inherits the controller's standard handles. Even with `-l`, the shell can keep a redirected pipe open after the controller exits. The synthetic Windows regression reproduced that behavior. The old timeout message cannot identify which wait expired in the live run. The corrected runner creates no redirected pipes for `pg_ctl` start or stop, checks the direct exit code within the existing deadline, retains server output in the private log, and still requires process and listener identity before SQL. Captured native commands distinguish `native-process-timeout`, `native-stream-timeout` and `native-stdin-timeout`. Restart uses verified shutdown, the outage probe and the same guarded startup. [PostgreSQL 18.7 Windows launcher source](https://raw.githubusercontent.com/postgres/postgres/REL_18_7/src/bin/pg_ctl/pg_ctl.c)
+
+After the verified local transfer below, obtain separate approval for the exact retained root, its archive destination, creating the new empty root and the live run. Use the run UUID from owner records and PID 15492 for this incident. The verification command checks the exact root, SID, ACLs and reparse points, marker file and cluster configuration, candidate processes, PID file, proposed ports and clean control state. Stop if Windows cannot disclose a candidate process identity. Resolve it with the owner before proceeding. Keep other acceptance shells closed throughout this sequence. The archive is a sibling of the original root under the protected checkout and is retained as evidence. Its PostgreSQL configuration contains original absolute paths. Keep it stopped.
+
+Run the following in ordinary owner Windows PowerShell in the private checkout, in the same session as the transfer. Replace the UUID placeholder with the independently recorded value. Review the computed archive destination before running the block. These commands are noninteractive. There is no prompt response to enter. Stop on any unexpected prompt, failure or missing expected output. The runner verifies the new empty root before provisioning. The Maven cache is a separate sibling directory and stays in place. Never run Maven clean while either root exists.
+
+```powershell
+$ErrorActionPreference = 'Stop'
+Set-Location -LiteralPath 'C:\Users\91883_fguq5ef\Documents\JARVIS-isolated'
+$marker = [guid]'<owner-recorded-run-uuid>'
+$root = Join-Path (Get-Location).Path 'backend\identity-security\target\identity-postgres-acceptance'
+$archive = "$root-retained-$marker"
+if (Test-Path -LiteralPath $archive) { throw 'Archive destination already exists.' }
+powershell.exe -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File .\scripts\Invoke-IdentityPostgresAcceptance.ps1 -ExpectedRevision $reviewedRevision -VerifyRetainedRoot $root -RetainedMarker $marker -RetainedPid 15492
+if ($LASTEXITCODE -ne 0) { throw 'Retained-run verification failed.' }
+$acl = Get-Acl -LiteralPath $root
+[IO.Directory]::Move($root, $archive)
+if ((Get-Acl -LiteralPath $archive).Sddl -cne $acl.Sddl) { throw 'Archive security descriptor changed.' }
+[void][IO.Directory]::CreateDirectory($root, $acl)
+if ((Get-Acl -LiteralPath $root).Sddl -cne $acl.Sddl) { throw 'Fresh root security descriptor differs.' }
+powershell.exe -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File .\scripts\Invoke-IdentityPostgresAcceptance.ps1 -ExpectedRevision $reviewedRevision -ApproveLive
+if ($LASTEXITCODE -ne 0) { throw 'Live run failed. Preserve both roots and review the reported stage.' }
+```
+
+Expect `PASS retained root verified stopped run=<uuid>` before the archive step. If the move succeeds and root creation or verification fails, leave the archive in place and arrange owner verification of the empty root before retrying. On live success expect `STOP verified`, `RETAIN private disposable artifacts` and the final revision-bound acceptance line. Omit `-CleanupRoot` for this recovery run.
+
 ### Publish or transfer the reviewed runner
 
-Use owner PowerShell in `D:\JARVIS` with an empty Git index. The runner baseline is already committed at `79acfb2414ff136cddea3dbe658d7fd2070601cc`. Stage only the Flyway correction files below and review the staged diff. The Task/Desktop and Kafka changes and their mixed documentation stay in the working tree.
+Use owner PowerShell in `D:\JARVIS` with an empty Git index and HEAD at `ef331cf5ad47b9da03490e31d5d2e99a6a33bb8e`. Stage only the files below and review the staged diff. Keep the Task/Desktop and Kafka changes outside this commit. Local Git commands should complete without prompts. Stop if a credential, editor or other interactive prompt appears.
 
 ```powershell
 Set-Location -LiteralPath 'D:\JARVIS'
+if ((git rev-parse HEAD).Trim() -cne 'ef331cf5ad47b9da03490e31d5d2e99a6a33bb8e') { throw 'Unexpected primary revision.' }
 git diff --cached --quiet
 if ($LASTEXITCODE -ne 0) { throw 'Review the existing index before staging.' }
-git add -- backend/identity-security/pom.xml scripts/Invoke-IdentityPostgresAcceptance.ps1 scripts/tests/Test-IdentityPostgresAcceptance.ps1 scripts/tests/test_foundation_contracts.py docs/identity-postgres-acceptance.md
-if ($LASTEXITCODE -ne 0) { throw 'Cannot stage the Flyway correction.' }
+git add -- scripts/Invoke-IdentityPostgresAcceptance.ps1 scripts/tests/Test-IdentityPostgresAcceptance.ps1 docs/identity-postgres-acceptance.md
+if ($LASTEXITCODE -ne 0) { throw 'Cannot stage the lifecycle correction.' }
 git diff --cached --check
 if ($LASTEXITCODE -ne 0) { throw 'Fix the staged diff before committing.' }
 git --no-pager diff --cached
 ```
 
-After explicit commit approval and staged review, transfer the commit locally as shown below. This requires an independently clean private checkout. GitHub publication is optional for the local transfer and requires separate approval.
+After explicit commit approval and staged review, transfer the commit locally as shown below. This requires an independently clean private checkout.
 
 ```powershell
-git commit -m "Keep Identity migration dependency versions outside Flyway configuration"
+git commit -m "Fix Windows Identity PostgreSQL lifecycle waits and verify retained runs"
 if ($LASTEXITCODE -ne 0) { throw 'Commit failed.' }
 $reviewedRevision = (git rev-parse HEAD).Trim()
 if ($LASTEXITCODE -ne 0 -or $reviewedRevision -notmatch '^[0-9a-f]{40}$') { throw 'Cannot read the reviewed revision.' }
@@ -48,11 +77,19 @@ if (git status --porcelain) { throw 'Private checkout has pending changes.' }
 if ($LASTEXITCODE -ne 0) { throw 'Cannot inspect the private checkout.' }
 git fetch 'D:\JARVIS' $reviewedRevision
 if ($LASTEXITCODE -ne 0 -or (git rev-parse FETCH_HEAD).Trim() -cne $reviewedRevision) { throw 'Transfer verification failed.' }
+$transferredPaths = @(git diff-tree --no-commit-id --name-only -r FETCH_HEAD)
+if ($LASTEXITCODE -ne 0) { throw 'Cannot inspect the transferred paths.' }
+$expectedPaths = @('docs/identity-postgres-acceptance.md', 'scripts/Invoke-IdentityPostgresAcceptance.ps1',
+    'scripts/tests/Test-IdentityPostgresAcceptance.ps1')
+if (Compare-Object $expectedPaths $transferredPaths -CaseSensitive) { throw 'Unexpected paths in the transferred commit.' }
+$transferredPaths
 git switch --detach $reviewedRevision
 if ($LASTEXITCODE -ne 0 -or (git rev-parse HEAD).Trim() -cne $reviewedRevision) { throw 'Private HEAD verification failed.' }
 if (git status --porcelain) { throw 'Transferred checkout has pending changes.' }
 if ($LASTEXITCODE -ne 0) { throw 'Cannot verify the transferred checkout.' }
 ```
+
+Expect the three staged paths in the transferred commit listing. Stop if any other path appears or if detached HEAD and the reviewed full SHA differ.
 
 ### Offline validation
 
@@ -66,7 +103,7 @@ Expect the offline Identity test summary, dependency resolution, and `PASS Flywa
 
 At the owner-side baseline, Maven Central preparation, the eight-test Identity smoke, and Flyway plugin dependency resolution succeeded. Flyway `info` then rejected the profile's custom `flyway.jackson.version` property before reaching pgJDBC. The correction renames it to `jarvis.identity.migration.jackson.version` and retains Flyway 12.11.0, pgJDBC 42.7.15 and the Jackson 3.1.9 security overrides. The foundation suite guards project POM and profile properties against new `flyway.*` declarations. The inherited Spring Boot Flyway version remains aligned with its managed plugin and module.
 
-The corrected checkout passed seven foundation checks and the PowerShell runner simulations, including four cases for the exact Flyway rejection. Sandbox paging exceeded the 50 pages input/s gate on the corrected Maven attempts. The actual Flyway goal, effective POM generation and offline Identity Maven suite still need an eligible run. Reuse the populated owner cache for the command above.
+The owner subsequently passed the offline Identity and Flyway checks, including the expected socket-factory rejection, at revision `ef331cf5ad47b9da03490e31d5d2e99a6a33bb8e`. Reuse the populated owner cache for the live entry point. It repeats its own dependency preflight before provisioning.
 
 The existing Python 3.12 POC virtual environment ran `infrastructure/kafka-poc/python-client/.venv/Scripts/python.exe -B scripts/tests/test_foundation_contracts.py`. All six foundation checks passed, exit 0.
 

@@ -30,17 +30,97 @@ $shell = Join-Path $PSHOME powershell.exe
 $result = Invoke-Native $fixture $shell @('-NoProfile','-Command','if ($env:PGPASSWORD -eq "fixture-only") { exit 0 }; exit 8') 10 @{ PGPASSWORD='fixture-only' }
 Assert-True ($result.Code -eq 0) 'child credential injection'
 try {
-    Checked $fixture 'native command failure' $shell @('-NoProfile','-Command','exit 7') 10 | Out-Null
+    Checked $fixture 'native command failure' $shell @('-NoProfile','-Command','exit 7') 10 -NoCapture | Out-Null
     throw 'nonzero exit accepted'
 } catch { Assert-True ($_.Exception.Message -eq 'command-failed (native command failure exit 7)') 'native exit classification' }
 try {
     Invoke-Native $fixture $shell @('-NoProfile','-Command','Start-Sleep -Seconds 20') 1 | Out-Null
     throw 'deadline accepted'
-} catch { Assert-True ($_.Exception.Message -eq 'timeout') 'native timeout classification' }
+} catch { Assert-True ($_.Exception.Message -eq 'native-process-timeout') 'native timeout classification' }
+try {
+    Invoke-Native $fixture $shell @('-NoProfile','-Command','Start-Sleep -Seconds 20') 1 -NoCapture | Out-Null
+    throw 'uncaptured deadline accepted'
+} catch { Assert-True ($_.Exception.Message -eq 'native-process-timeout') 'lifecycle timeout classification' }
+
+foreach ($capture in @($true,$false)) {
+    $name = 'Local\JarvisAcceptanceTest-' + [guid]::NewGuid()
+    $ready = [Threading.EventWaitHandle]::new($false,'ManualReset',"$name-ready")
+    $release = [Threading.EventWaitHandle]::new($false,'ManualReset',"$name-release")
+    $done = [Threading.EventWaitHandle]::new($false,'ManualReset',"$name-done")
+    try {
+        $child = @"
+`$ErrorActionPreference = 'Stop'
+[void][Threading.EventWaitHandle]::OpenExisting('$name-ready').Set()
+[void][Threading.EventWaitHandle]::OpenExisting('$name-release').WaitOne(12000)
+[void][Threading.EventWaitHandle]::OpenExisting('$name-done').Set()
+"@
+        $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($child))
+        $launch = "& cmd.exe /d /c start /b powershell.exe -NoProfile -NonInteractive -EncodedCommand $encoded; exit `$LASTEXITCODE"
+        if ($capture) {
+            try {
+                Invoke-Native $fixture $shell @('-NoProfile','-NonInteractive','-Command',$launch) 5 | Out-Null
+                throw 'inherited streams unexpectedly reached EOF'
+            } catch { Assert-True ($_.Exception.Message -eq 'native-stream-timeout') 'inherited pipe timeout after launcher exit' }
+        } else {
+            $result = Invoke-Native $fixture $shell @('-NoProfile','-NonInteractive','-Command',$launch) 5 -NoCapture
+            Assert-True ($result.Code -eq 0) 'background launcher exit'
+        }
+        Assert-True ($ready.WaitOne(3000) -and !$done.WaitOne(0)) 'descendant is still alive'
+    } finally {
+        [void]$release.Set()
+        $finished = $done.WaitOne(13000)
+        $ready.Dispose()
+        $release.Dispose()
+        $done.Dispose()
+        Assert-True ($finished) 'bounded fixture shutdown'
+    }
+}
 try {
     Remove-ApprovedRoot $fixture 'C:\unverified'
     throw 'unverified cleanup accepted'
 } catch { Assert-True ($_.Exception.Message -eq 'cleanup-prerequisite-missing') 'cleanup rejects before filesystem access' }
+
+& {
+    $run = New-Run $repo
+    $marker = [guid]::NewGuid()
+    function Assert-Owner($Run, $Revision, $Root) {
+        Assert-True ($Root -ceq $Run.Root) 'retained path forwarded to owner guard'
+        $Run.Sid = 'fixture-owner'
+    }
+    function Assert-PrivateTree($Run) { if ($case -eq 'tree') { throw 'private-path-invalid' } }
+    function Assert-Private($Path, $Sid, [switch]$File) { }
+    function Get-Content($LiteralPath, [switch]$Raw) {
+        if ($case -eq 'marker') { return [guid]::Empty.ToString() }
+        $marker.ToString()
+    }
+    function Select-String($LiteralPath, $Pattern) {
+        @{ Line = "jarvis.acceptance_id = '$marker'" }
+    }
+    function Get-CimInstance($Class, $Filter, $OperationTimeoutSec) {
+        if ($Filter -eq 'ProcessId=15492' -and $case -eq 'pid') { return @{ Name='fixture' } }
+        if ($Filter -like 'Name=*' -and $case -eq 'process') {
+            return @{ Name='cmd.exe'; CommandLine='cmd.exe identity-postgres-acceptance\data' }
+        }
+    }
+    function Test-Path($LiteralPath) { $case -eq 'pid-file' }
+    function Assert-Ports($Run) { if ($case -eq 'port') { throw 'proposed-port-occupied' } }
+    function Checked($Run, $Label, $File, $Arguments, $Seconds, $Variables) {
+        Assert-True ($Label -eq 'verify clean cluster state' -and $File -like '*pg_controldata.exe' -and
+            $Arguments[0] -ceq $Run.Data) 'retained verification uses only the control file utility'
+        if ($case -eq 'dirty') { return 'Database cluster state: in production' }
+        'Database cluster state: shut down'
+    }
+    $expected = @{
+        tree='private-path-invalid'; marker='retained-marker-mismatch'; process='retained-process-identity-unresolved'
+        pid='shutdown-process-or-pid-file-remains'; 'pid-file'='shutdown-process-or-pid-file-remains'
+        port='proposed-port-occupied'; dirty='shutdown-control-state-invalid'; stopped=''
+    }
+    foreach ($case in $expected.Keys) {
+        $reason = ''
+        try { Verify-RetainedRun $run ('a' * 40) $run.Root $marker 15492 } catch { $reason = $_.Exception.Message }
+        Assert-True ($reason -ceq $expected[$case]) "retained case $case"
+    }
+}
 
 $fixture = New-Run $repo
 $fixture.Java = 'mock-java'
@@ -73,7 +153,8 @@ function Assert-Owner($Run, $Revision, $Cleanup) {
     if ($script:scenario -eq 'owner') { throw 'owner-checkout-or-revision-invalid' }
 }
 function Guard($Run, [switch]$Running) {
-    if ($script:scenario -eq 'guard' -or ($Running -and $script:scenario -eq 'identity')) { throw 'guard-rejection' }
+    if ($script:scenario -eq 'guard' -or ($Running -and ($script:scenario -eq 'identity' -or
+        ($script:scenario -eq 'restart-identity' -and $script:calls.Contains('outage'))))) { throw 'guard-rejection' }
     if ($Running) { 101 }
 }
 function Assert-Ports($Run) { }
@@ -81,7 +162,10 @@ function Assert-Resources($Run) { if ($script:scenario -eq 'resources') { throw 
 function Initialize-Tools($Run) { }
 function Test-OfflineDependencies($Run) { if ($script:scenario -eq 'cache') { throw 'offline-dependencies-missing' } }
 function Initialize-Cluster($Run) { $script:calls.Add('provision'); $Run.Passwords.app = 'fixture-only' }
-function Checked($Run, $Label, $File, $Arguments, $Seconds, $Variables) {
+function Checked($Run, $Label, $File, $Arguments, $Seconds, $Variables, [switch]$NoCapture) {
+    if ($Label -in 'start disposable postmaster','fast shutdown') {
+        Assert-True ($NoCapture -and $Seconds -eq 35 -and $Arguments -contains '-w') 'bounded lifecycle execution without pipes'
+    }
     if ($Label -eq 'start disposable postmaster' -and $script:scenario -eq 'startup') { throw 'command-failed (startup exit 1)' }
     if ($Label -eq 'fast shutdown') { $script:calls.Add('stop') }
 }
@@ -93,14 +177,23 @@ function Invoke-Migration($Run) {
     if ($script:scenario -eq 'uncertain') { throw 'timeout' }
 }
 function Test-Authentication($Run) { }
-function Invoke-Jdbc($Run, [switch]$Outage) { }
-function Test-Restart($Run) { }
+function Invoke-Jdbc($Run, [switch]$Outage) {
+    if ($Outage) {
+        Assert-True ($Run.Lifecycle -eq 'stopped-verified') 'outage requires verified shutdown'
+        $script:calls.Add('outage')
+    }
+}
+function Snapshot($Run, $Database) {
+    Assert-True ($Run.Lifecycle -eq 'running-verified') 'snapshot requires verified startup'
+    $script:calls.Add('snapshot')
+    'fixture-snapshot'
+}
 function Test-BackupRestore($Run) { }
 function Remove-ApprovedRoot($Run, $Cleanup) { $script:calls.Add('cleanup') }
 
 $cases = @(
-    @{ Name='success'; Approved=$true; Code=0; Calls='provision,sql,migration,stop,cleanup'; Lifecycle='stopped-verified' }
-    @{ Name='retained'; Approved=$true; Code=0; Calls='provision,sql,migration,stop'; Lifecycle='stopped-verified' }
+    @{ Name='success'; Approved=$true; Code=0; Calls='provision,sql,migration,snapshot,stop,outage,snapshot,stop,cleanup'; Lifecycle='stopped-verified' }
+    @{ Name='retained'; Approved=$true; Code=0; Calls='provision,sql,migration,snapshot,stop,outage,snapshot,stop'; Lifecycle='stopped-verified' }
     @{ Name='unapproved'; Approved=$false; Code=1; Calls=''; Lifecycle='never-started' }
     @{ Name='owner'; Approved=$true; Code=1; Calls=''; Lifecycle='never-started' }
     @{ Name='guard'; Approved=$true; Code=1; Calls=''; Lifecycle='never-started' }
@@ -108,8 +201,9 @@ $cases = @(
     @{ Name='cache'; Approved=$true; Code=1; Calls=''; Lifecycle='never-started' }
     @{ Name='startup'; Approved=$true; Code=1; Calls='provision'; Lifecycle='startup-unverified' }
     @{ Name='identity'; Approved=$true; Code=1; Calls='provision'; Lifecycle='startup-unverified' }
+    @{ Name='restart-identity'; Approved=$true; Code=1; Calls='provision,sql,migration,snapshot,stop,outage'; Lifecycle='startup-unverified' }
     @{ Name='uncertain'; Approved=$true; Code=1; Calls='provision,sql,migration,stop'; Lifecycle='stopped-verified' }
-    @{ Name='shutdown'; Approved=$true; Code=1; Calls='provision,sql,migration,stop'; Lifecycle='shutdown-unverified' }
+    @{ Name='shutdown'; Approved=$true; Code=1; Calls='provision,sql,migration,snapshot,stop'; Lifecycle='shutdown-unverified' }
 )
 foreach ($case in $cases) {
     $script:scenario = $case.Name
