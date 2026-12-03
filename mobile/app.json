@@ -1,0 +1,10 @@
+{
+  "expo": {
+    "name": "JARVIS Preview",
+    "slug": "jarvis-mobile-preview",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "dark",
+    "android": { "package": "com.jarvis.mobile.preview" }
+  }
+}
