@@ -1,0 +1,683 @@
+[CmdletBinding()]
+param([string]$ExpectedRevision, [switch]$ApproveLive, [string]$CleanupRoot)
+
+Set-StrictMode -Version 2
+$ErrorActionPreference = 'Stop'
+
+function New-Run([string]$Repo) {
+    $module = Join-Path $Repo 'backend\identity-security'
+    $root = Join-Path $module 'target\identity-postgres-acceptance'
+    @{
+        Repo=$Repo; Module=$module; Root=$root; Data=(Join-Path $root data)
+        Pg='C:\Program Files\PostgreSQL\18\bin'; Marker=[guid]::NewGuid().ToString()
+        Db='jarvis_identity_acceptance'; Foreign='jarvis_wrong_acceptance'; Restore='jarvis_identity_restore_acceptance'
+        Passwords=@{}; Lifecycle='never-started'; Stage='authorization'; ServerPid=0
+        CpuSample=$null; PeakCpu=0.0
+    }
+}
+
+function Quote-Native([string]$Value) {
+    '"' + (($Value -replace '(\\*)"', '$1$1\"') -replace '(\\+)$', '$1$1') + '"'
+}
+
+function Invoke-Native($Run, [string]$File, [string[]]$Arguments, [int]$Seconds,
+    [hashtable]$Variables=@{}, [string]$InputText) {
+    $info = New-Object Diagnostics.ProcessStartInfo
+    $info.FileName = $File
+    $info.Arguments = ($Arguments | ForEach-Object { Quote-Native $_ }) -join ' '
+    $info.WorkingDirectory = $Run.Module
+    $info.UseShellExecute = $false
+    $info.CreateNoWindow = $true
+    $info.RedirectStandardInput = $true
+    $info.RedirectStandardOutput = $true
+    $info.RedirectStandardError = $true
+    foreach ($name in @($info.EnvironmentVariables.Keys)) {
+        if ($name -match '^(PG|GIT_|FLYWAY_|JARVIS_IDENTITY_TEST_|MAVEN_|MVNW_|JAVA_TOOL_OPTIONS$|JDK_JAVA_OPTIONS$|_JAVA_OPTIONS$|CLASSPATH$|OPENSSL_)') {
+            $info.EnvironmentVariables.Remove($name)
+        }
+    }
+    foreach ($name in $Variables.Keys) { $info.EnvironmentVariables[$name] = $Variables[$name] }
+    $process = New-Object Diagnostics.Process
+    $process.StartInfo = $info
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    $started = $false
+    try {
+        if (!$process.Start()) { throw 'launch-failed' }
+        $started = $true
+        $out = $process.StandardOutput.ReadToEndAsync()
+        $err = $process.StandardError.ReadToEndAsync()
+        if ($InputText -and !$process.StandardInput.WriteAsync($InputText).Wait($Seconds * 1000)) { throw 'timeout' }
+        $process.StandardInput.Close()
+        while ($true) {
+            $remaining = [Math]::Max(0, $Seconds * 1000 - [int]$clock.ElapsedMilliseconds)
+            if ($process.WaitForExit([Math]::Min(1000,$remaining))) { break }
+            if (!$remaining) { throw 'timeout' }
+            if ($Run.Lifecycle -eq 'running-verified') {
+                $postmaster = Get-Process -Id $Run.ServerPid -ErrorAction SilentlyContinue
+                if ($postmaster) { Update-CpuSample $Run $postmaster | Out-Null }
+            }
+        }
+        foreach ($stream in @($out,$err)) {
+            if (!$stream.Wait([Math]::Max(0, $Seconds * 1000 - [int]$clock.ElapsedMilliseconds))) { throw 'timeout' }
+        }
+        @{ Code=$process.ExitCode; Out=$out.Result.Trim(); Err=$err.Result.Trim() }
+    } catch {
+        if ($_.Exception.Message -eq 'timeout') { throw 'timeout' }
+        throw 'native-execution-failed'
+    } finally {
+        # Only the direct command is owned here. Postmaster shutdown requires the running guard.
+        try {
+            if ($started -and !$process.HasExited) {
+                $process.Kill()
+                [void]$process.WaitForExit(3000)
+            }
+        } catch { }
+        $info.EnvironmentVariables.Clear()
+        $process.Dispose()
+    }
+}
+
+function Checked($Run, [string]$Label, [string]$File, [string[]]$Arguments, [int]$Seconds=30,
+    [hashtable]$Variables=@{}) {
+    Write-Host "CHECK $Label"
+    $result = Invoke-Native $Run $File $Arguments $Seconds $Variables
+    if ($result.Code -ne 0) { throw "command-failed ($Label exit $($result.Code))" }
+    $result.Out
+}
+
+function Assert-Private([string]$Path, [string]$Sid, [switch]$Protected, [switch]$Ancestor, [switch]$File) {
+    $item = Get-Item -LiteralPath $Path -Force
+    if ($item.PSIsContainer -eq $File.IsPresent -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw 'private-path-invalid'
+    }
+    $acl = Get-Acl -LiteralPath $Path
+    $allowed = @($Sid,'S-1-5-18','S-1-5-32-544')
+    $trusted = $allowed + 'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464'
+    $owner = $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value
+    if (($Ancestor -and $owner -notin $trusted) -or (!$Ancestor -and $owner -ne $Sid) -or
+        ($Protected -and !$acl.AreAccessRulesProtected)) { throw 'private-owner-or-acl-invalid' }
+    $replace = [Security.AccessControl.FileSystemRights]'DeleteSubdirectoriesAndFiles, ChangePermissions, TakeOwnership'
+    foreach ($rule in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])) {
+        if ($rule.AccessControlType -ne 'Allow') { continue }
+        if (!$Ancestor -and $rule.IdentityReference.Value -notin $allowed) { throw 'private-acl-untrusted' }
+        if ($Ancestor -and $rule.IdentityReference.Value -notin $trusted -and
+            !($rule.PropagationFlags -band [Security.AccessControl.PropagationFlags]::InheritOnly) -and
+            ($rule.FileSystemRights -band $replace)) { throw 'ancestor-replacement-permission' }
+    }
+}
+
+function Assert-Owner($Run, [string]$Revision, [string]$Cleanup) {
+    $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+    $principal = New-Object Security.Principal.WindowsPrincipal($identity)
+    $sid = $identity.User.Value
+    $approvedRepo = Join-Path ([Environment]::GetFolderPath('UserProfile')) 'Documents\JARVIS-isolated'
+    if ($sid -cne 'S-1-5-21-890633225-1721427979-33934754-1003' -or
+        $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator) -or
+        $Run.Repo -ine $approvedRepo -or $Revision -notmatch '^[0-9a-f]{40}$') { throw 'owner-checkout-or-revision-invalid' }
+    if ($Cleanup -and $Cleanup -cne $Run.Root) { throw 'cleanup-root-mismatch' }
+    $Run.Sid = $sid
+    Assert-Private $Run.Repo $sid -Protected
+    Assert-Private $Run.Root $sid -Protected
+    for ($path = Split-Path -Parent $Run.Root; $path; $path = Split-Path -Parent $path) {
+        Assert-Private $path $sid -Ancestor
+    }
+    $Run.Git = (Get-Command git.exe -CommandType Application).Source
+    if ((Checked $Run 'Git HEAD' $Run.Git @('-C',$Run.Repo,'rev-parse','HEAD') 10) -cne $Revision -or
+        (Checked $Run 'Git worktree' $Run.Git @('-C',$Run.Repo,'status','--porcelain','--untracked-files=all') 10)) {
+        throw 'revision-or-worktree-mismatch'
+    }
+}
+
+function Assert-Resources($Run) {
+    $counters = @('\Memory\Available MBytes','\Memory\Pages Input/sec','\Memory\% Committed Bytes In Use')
+    $samples = @(Get-Counter -Counter $counters -SampleInterval 5 -MaxSamples 2)
+    if ($samples.Count -ne 2) { throw 'resource-sample-unavailable' }
+    foreach ($sample in $samples) {
+        $values = @{}
+        foreach ($counter in $sample.CounterSamples) {
+            if ($counter.Status -notin 0,1 -or [double]::IsNaN($counter.CookedValue) -or
+                [double]::IsInfinity($counter.CookedValue) -or $counter.CookedValue -lt 0) {
+                throw 'resource-sample-unavailable'
+            }
+            $path = $counter.Path.ToLowerInvariant()
+            $index = $path.IndexOf('\memory\')
+            if ($index -lt 0) { throw 'resource-sample-unavailable' }
+            $values[$path.Substring($index)] = $counter.CookedValue
+        }
+        if ($values.Count -ne 3 -or !$values[$counters[2]]) {
+            throw 'resource-sample-unavailable'
+        }
+        Write-Host ("RESOURCE available_mib={0:N0} pages_input_per_sec={1:N2} commit_pct={2:N2}" -f
+            $values[$counters[0]],$values[$counters[1]],$values[$counters[2]])
+        if ($values[$counters[0]] -lt 640 -or $values[$counters[1]] -gt 50 -or $values[$counters[2]] -ge 85) {
+            throw 'resource-gate-rejected'
+        }
+    }
+    if ((New-Object IO.DriveInfo([IO.Path]::GetPathRoot($Run.Root))).AvailableFreeSpace -lt 2GB) { throw 'disk-gate-rejected' }
+}
+
+function Assert-Ports($Run) {
+    if (@(Get-NetTCPConnection -State Listen | Where-Object { $_.LocalPort -in 15432,15433 }).Count) {
+        throw 'proposed-port-occupied'
+    }
+    foreach ($family in @('ipv4','ipv6')) {
+        $output = Checked $Run "TCP exclusions $family" (Join-Path $env:SystemRoot 'System32\netsh.exe') @(
+            'interface',$family,'show','excludedportrange','protocol=tcp') 10
+        if ($output -notmatch '(?m)^\s*-{3,}\s+-{3,}\s*$') { throw 'port-exclusion-output-unrecognized' }
+        foreach ($line in ($output -split '\r?\n')) {
+            if ($line -match '^\s*(\d+)\s+(\d+)\s*\*?\s*$') {
+                if ([int]$Matches[1] -le 15433 -and [int]$Matches[2] -ge 15432) { throw 'proposed-port-excluded' }
+            }
+        }
+    }
+}
+
+function Guard($Run, [switch]$Running) {
+    $arguments = @('-NoProfile','-NonInteractive','-File',(Join-Path $Run.Repo 'scripts\Test-IdentityPostgresIsolation.ps1'))
+    if ($Running) { $arguments += '-VerifyRunning' }
+    $output = Checked $Run 'isolation guard' (Join-Path $PSHOME 'powershell.exe') $arguments 30
+    if ($Running) {
+        if ($output -notmatch '^Owned disposable PostgreSQL listener verified for PID ([1-9]\d*)\.$') { throw 'guard-output-invalid' }
+        return [int]$Matches[1]
+    }
+    if ($output -cne 'Private empty root and proposed listener ports verified.') { throw 'guard-output-invalid' }
+}
+
+function Pg($Run, [string]$Name) { Join-Path $Run.Pg "$Name.exe" }
+
+function Initialize-Tools($Run) {
+    foreach ($name in @('postgres','initdb','pg_ctl','psql','pg_isready','pg_dump','pg_restore','pg_controldata')) {
+        if ((Checked $Run "$name version" (Pg $Run $name) @('--version') 10) -notmatch '\(PostgreSQL\) 18\.7(?:\s|$)') {
+            throw 'postgres-version-mismatch'
+        }
+    }
+    $Run.OpenSsl = Join-Path (Split-Path (Split-Path $Run.Git)) 'usr\bin\openssl.exe'
+    if ((Checked $Run 'OpenSSL version' $Run.OpenSsl @('version') 10) -notmatch '^OpenSSL 3\.') { throw 'openssl-version-mismatch' }
+    $Run.Java = Join-Path $env:JAVA_HOME 'bin\java.exe'
+    if ((Checked $Run 'Java version' $Run.Java @('--version') 10) -notmatch '^openjdk 21(?:[.\s]|$)') { throw 'java-version-mismatch' }
+    $m2 = Join-Path ([Environment]::GetFolderPath('UserProfile')) '.m2'
+    $url = 'https://repo.maven.apache.org/maven2/org/apache/maven/apache-maven/3.10.2/apache-maven-3.10.2-bin.zip'
+    if (!(Select-String -LiteralPath (Join-Path $Run.Repo 'backend\.mvn\wrapper\maven-wrapper.properties') -Pattern "^distributionUrl=$([regex]::Escape($url))$" -Quiet)) {
+        throw 'wrapper-pin-mismatch'
+    }
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try { $hash = [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::ASCII.GetBytes($url))).Replace('-','').ToLowerInvariant() }
+    finally { $sha.Dispose() }
+    $maven = Join-Path $m2 "wrapper\dists\apache-maven-3.10.2\$hash"
+    $launcher = @(Get-ChildItem -LiteralPath (Join-Path $maven boot) -Filter 'plexus-classworlds-*.jar' -File)
+    if ($launcher.Count -ne 1) { throw 'cached-maven-launcher-missing' }
+    $settings = Join-Path $Run.Repo 'scripts\tests\identity-postgres-maven-settings.xml'
+    $cache = Join-Path $Run.Module 'target\maven-repository'
+    $tail = Join-Path $m2 repository
+    foreach ($directory in @($Run.Repo, (Split-Path -Parent $Run.Module), $Run.Module)) {
+        foreach ($name in @('flyway.conf','flyway.toml','flyway.user.toml')) {
+            if (Test-Path -LiteralPath (Join-Path $directory $name)) { throw 'external-flyway-configuration' }
+        }
+    }
+    $Run.MavenArgs = @('-Xms64m','-Xmx192m',"-Duser.home=$($Run.Root)",'-classpath',$launcher[0].FullName,"-Dmaven.home=$maven",
+        "-Dclassworlds.conf=$maven\bin\m2.conf","-Dmaven.multiModuleProjectDirectory=$($Run.Module)",
+        'org.codehaus.plexus.classworlds.launcher.Launcher','-o','-B','-ntp','-C','-gs',$settings,'-s',$settings,
+        "-Dmaven.repo.local=$cache","-Dmaven.repo.local.tail=$tail",'-f',(Join-Path $Run.Module pom.xml))
+}
+
+function Maven($Run, [string]$Label, [string[]]$Arguments, [int]$Seconds, [hashtable]$Variables=@{}) {
+    Checked $Run $Label $Run.Java ($Run.MavenArgs + $Arguments) $Seconds $Variables | Out-Null
+}
+
+function Test-OfflineDependencies($Run) {
+    Maven $Run 'offline harness compilation and Surefire' @('-DforkCount=0','-Dtest=IdentityDomainTest','test') 60
+    Maven $Run 'offline Flyway dependencies' @('-Pidentity-migration-tooling','-DincludeArtifactIds=flyway-maven-plugin',
+        'org.apache.maven.plugins:maven-dependency-plugin:3.11.0:resolve-plugins') 60
+    $probe = Invoke-Native $Run $Run.Java ($Run.MavenArgs + @('-Pidentity-migration-tooling',
+        '-Dflyway.url=jdbc:postgresql://127.0.0.1:15432/jarvis_identity_acceptance?socketFactory=jarvis.acceptance.NoSocketFactory',
+        '-Dflyway.user=identity_accept_migrate','flyway:info')) 60
+    # The deliberately nonexistent pgJDBC socket factory must fail before opening a socket.
+    if ($probe.Code -ne 1 -or ($probe.Out + $probe.Err) -notmatch 'The SocketFactory class provided jarvis\.acceptance\.NoSocketFactory could not be instantiated') {
+        throw 'offline-flyway-preflight-failed'
+    }
+}
+
+function Random-Bytes([int]$Count) {
+    $bytes = New-Object byte[] $Count
+    $rng = [Security.Cryptography.RandomNumberGenerator]::Create()
+    try { $rng.GetBytes($bytes); ,$bytes } finally { $rng.Dispose() }
+}
+
+function Scram-Verifier([string]$Password) {
+    $salt = Random-Bytes 16
+    $derive = [Security.Cryptography.Rfc2898DeriveBytes]::new($Password,$salt,4096,[Security.Cryptography.HashAlgorithmName]::SHA256)
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try {
+        $hmac = [Security.Cryptography.HMACSHA256]::new($derive.GetBytes(32))
+        try {
+            $stored = $sha.ComputeHash($hmac.ComputeHash([Text.Encoding]::ASCII.GetBytes('Client Key')))
+            $server = $hmac.ComputeHash([Text.Encoding]::ASCII.GetBytes('Server Key'))
+            'SCRAM-SHA-256$4096:{0}{1}{2}:{3}' -f [Convert]::ToBase64String($salt),'$',[Convert]::ToBase64String($stored),[Convert]::ToBase64String($server)
+        } finally { $hmac.Dispose() }
+    } finally { $derive.Dispose(); $sha.Dispose() }
+}
+
+function Save-RecoveryCredentials($Run) {
+    Add-Type -AssemblyName System.Security
+    $bytes = [Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -InputObject $Run.Passwords -Compress))
+    try {
+        $entropy = [Text.Encoding]::ASCII.GetBytes($Run.Marker)
+        $protected = [Security.Cryptography.ProtectedData]::Protect($bytes,$entropy,
+            [Security.Cryptography.DataProtectionScope]::CurrentUser)
+        [IO.File]::WriteAllBytes((Join-Path $Run.Root 'recovery.dpapi'),$protected)
+    } finally { [Array]::Clear($bytes,0,$bytes.Length) }
+}
+
+function Initialize-Cluster($Run) {
+    $root = $Run.Root
+    $lock = [IO.File]::Open((Join-Path $root 'run-id.txt'),[IO.FileMode]::CreateNew,[IO.FileAccess]::Write)
+    try {
+        $bytes = [Text.Encoding]::ASCII.GetBytes($Run.Marker)
+        $lock.Write($bytes,0,$bytes.Length)
+    } finally { $lock.Dispose() }
+    Assert-Private (Join-Path $root 'run-id.txt') $Run.Sid -File
+    New-Item -ItemType Directory -Path $Run.Data | Out-Null
+    Assert-Private $Run.Data $Run.Sid
+    foreach ($role in @('boot','migrate','app','observer','backup','foreign','wrong')) {
+        $Run.Passwords[$role] = [Convert]::ToBase64String((Random-Bytes 32))
+    }
+    Save-RecoveryCredentials $Run
+    Checked $Run 'create CA' $Run.OpenSsl @('req','-x509','-newkey','rsa:3072','-noenc','-days','2','-sha256',
+        '-subj','/CN=JARVIS disposable acceptance CA','-addext','basicConstraints=critical,CA:TRUE',
+        '-addext','keyUsage=critical,keyCertSign,cRLSign','-keyout',"$root\ca.key",'-out',"$root\ca.crt") | Out-Null
+    Checked $Run 'create server CSR' $Run.OpenSsl @('req','-new','-newkey','rsa:3072','-noenc',
+        '-subj','/CN=jarvis-identity-acceptance','-keyout',"$root\server.key",'-out',"$root\server.csr") | Out-Null
+    @('basicConstraints=critical,CA:FALSE','keyUsage=critical,digitalSignature,keyEncipherment',
+        'extendedKeyUsage=serverAuth','subjectAltName=IP:127.0.0.1') | Set-Content -LiteralPath "$root\server.ext" -Encoding Ascii
+    Checked $Run 'sign server certificate' $Run.OpenSsl @('x509','-req','-in',"$root\server.csr",
+        '-CA',"$root\ca.crt",'-CAkey',"$root\ca.key",'-CAcreateserial','-days','2','-sha256',
+        '-extfile',"$root\server.ext",'-out',"$root\server.crt") | Out-Null
+    Checked $Run 'verify TLS chain and IP SAN' $Run.OpenSsl @('verify','-CAfile',"$root\ca.crt",
+        '-purpose','sslserver','-verify_ip','127.0.0.1',"$root\server.crt") | Out-Null
+    $cert = Checked $Run 'certificate public key' $Run.OpenSsl @('x509','-in',"$root\server.crt",'-pubkey','-noout')
+    $key = Checked $Run 'server public key' $Run.OpenSsl @('pkey','-in',"$root\server.key",'-pubout')
+    if (!$cert -or $cert -cne $key) { throw 'tls-key-mismatch' }
+    $passwordFile = Join-Path $root 'bootstrap.pw'
+    try {
+        [IO.File]::WriteAllLines($passwordFile,[string[]]@($Run.Passwords.boot),[Text.Encoding]::ASCII)
+        Checked $Run 'initialize disposable cluster' (Pg $Run initdb) @('-D',$Run.Data,'--username=identity_accept_boot',
+            '--auth=scram-sha-256',"--pwfile=$passwordFile",'--locale=C','--encoding=UTF8','--no-clean') 60 | Out-Null
+    } finally {
+        if ([IO.File]::Exists($passwordFile)) { [IO.File]::Delete($passwordFile) }
+    }
+    $confRoot = $root.Replace('\','/').Replace("'","''")
+    @"
+listen_addresses = '127.0.0.1'
+port = 15432
+ssl = on
+ssl_cert_file = '$confRoot/server.crt'
+ssl_key_file = '$confRoot/server.key'
+ssl_min_protocol_version = 'TLSv1.2'
+password_encryption = 'scram-sha-256'
+search_path = 'pg_catalog'
+shared_buffers = '32MB'
+max_connections = 12
+work_mem = '1MB'
+maintenance_work_mem = '16MB'
+max_parallel_workers = 0
+statement_timeout = '15s'
+lock_timeout = '4s'
+idle_in_transaction_session_timeout = '30s'
+authentication_timeout = '5s'
+jit = off
+lc_messages = 'C'
+log_statement = 'none'
+log_min_error_statement = 'panic'
+jarvis.acceptance_id = '$($Run.Marker)'
+"@ | Add-Content -LiteralPath (Join-Path $Run.Data postgresql.conf) -Encoding Ascii
+    @'
+hostssl all identity_accept_boot 127.0.0.1/32 scram-sha-256
+hostssl jarvis_identity_acceptance identity_accept_migrate,identity_accept_app,identity_accept_observer,identity_accept_backup,identity_accept_foreign 127.0.0.1/32 scram-sha-256
+hostssl jarvis_wrong_acceptance identity_accept_foreign,identity_accept_app 127.0.0.1/32 scram-sha-256
+host all all 0.0.0.0/0 reject
+host all all ::/0 reject
+'@ | Set-Content -LiteralPath (Join-Path $Run.Data pg_hba.conf) -Encoding Ascii
+}
+
+function Update-CpuSample($Run, $Process) {
+    $now = [Diagnostics.Stopwatch]::GetTimestamp()
+    $percent = 0.0
+    if ($Run.CpuSample) {
+        $elapsed = ($now - $Run.CpuSample.Ticks) / [Diagnostics.Stopwatch]::Frequency
+        if ($elapsed -lt 1) { return $Run.CpuSample.Percent }
+        $percent = 100 * ($Process.CPU - $Run.CpuSample.CpuSeconds) / ($elapsed * [Environment]::ProcessorCount)
+        $Run.PeakCpu = [Math]::Max($Run.PeakCpu,$percent)
+    }
+    $Run.CpuSample = @{ Ticks=$now; CpuSeconds=$Process.CPU; Percent=$percent }
+    $percent
+}
+
+function Measure-Postmaster($Run, [string]$Phase) {
+    $process = Get-Process -Id $Run.ServerPid
+    $cpu = Update-CpuSample $Run $process
+    Write-Host ("POSTMASTER phase={0} working_mib={1:N1} lifetime_peak_mib={2:N1} cumulative_cpu_s={3:N3} sampled_cpu_pct={4:N2} peak_sampled_cpu_pct={5:N2}" -f
+        $Phase,($process.WorkingSet64 / 1MB),($process.PeakWorkingSet64 / 1MB),$process.CPU,$cpu,$Run.PeakCpu)
+}
+
+function Start-Cluster($Run) {
+    Assert-Resources $Run
+    Assert-Ports $Run
+    $Run.Lifecycle = 'startup-unverified'
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    Checked $Run 'start disposable postmaster' (Pg $Run pg_ctl) @('-D',$Run.Data,'-l',(Join-Path $Run.Root server.log),
+        '-w','-t','30','start') 35 | Out-Null
+    $Run.ServerPid = Guard $Run -Running
+    $Run.CpuSample = $null
+    $Run.PeakCpu = 0.0
+    $Run.Lifecycle = 'running-verified'
+    Write-Host "START verified pid=$($Run.ServerPid) elapsed_ms=$($clock.ElapsedMilliseconds)"
+    Measure-Postmaster $Run startup
+}
+
+function Assert-Running($Run) {
+    if ($Run.Lifecycle -ne 'running-verified') { throw 'running-prerequisite-missing' }
+    $Run.Lifecycle = 'identity-unverified'
+    if ((Guard $Run -Running) -ne $Run.ServerPid) { throw 'running-pid-changed' }
+    $Run.Lifecycle = 'running-verified'
+}
+
+function Assert-Stopped($Run) {
+    if ((Get-CimInstance Win32_Process -Filter "ProcessId=$($Run.ServerPid)" -OperationTimeoutSec 8) -or
+        (Test-Path -LiteralPath (Join-Path $Run.Data postmaster.pid))) { throw 'shutdown-process-or-pid-file-remains' }
+    Assert-Ports $Run
+    $control = Checked $Run 'verify clean cluster state' (Pg $Run pg_controldata) @($Run.Data) 10 @{ LC_ALL='C' }
+    if ($control -notmatch '(?m)^Database cluster state:\s+shut down\s*$') { throw 'shutdown-control-state-invalid' }
+}
+
+function Stop-Cluster($Run) {
+    Assert-Running $Run
+    $Run.Lifecycle = 'shutdown-unverified'
+    Checked $Run 'fast shutdown' (Pg $Run pg_ctl) @('-D',$Run.Data,'-m','fast','-w','-t','30','stop') 35 | Out-Null
+    Assert-Stopped $Run
+    $Run.Lifecycle = 'stopped-verified'
+    Write-Host 'STOP verified'
+}
+
+function Connection($Run, [string]$Database, [string]$Role, [string]$HostName='127.0.0.1', [switch]$NoTls) {
+    $ca = (Join-Path $Run.Root ca.crt).Replace('\','/').Replace("'","\'")
+    $transport = "sslmode=verify-full sslrootcert='$ca' channel_binding=require require_auth=scram-sha-256"
+    if ($NoTls) { $transport = 'sslmode=disable channel_binding=disable' }
+    "host=$HostName hostaddr=127.0.0.1 port=15432 dbname=$Database user=identity_accept_$Role $transport connect_timeout=3 gssencmode=disable application_name=jarvis_identity_v1_runner"
+}
+
+function Client-Environment($Run, [string]$PasswordRole) {
+    $variables = @{ APPDATA=$Run.Root; LC_ALL='C' }
+    if ($PasswordRole) { $variables.PGPASSWORD = $Run.Passwords[$PasswordRole] }
+    $variables
+}
+
+function Sql($Run, [string]$Database, [string]$Role, [string]$Body='', [string]$ExpectedError,
+    [string]$PasswordRole=$Role, [string]$HostName='127.0.0.1', [switch]$NoTls) {
+    if ($Run.Lifecycle -ne 'running-verified') { throw 'sql-prerequisite-missing' }
+    $inputSql = @"
+SELECT current_database() = '$Database'
+   AND current_user = 'identity_accept_$Role'
+   AND inet_server_port() = 15432 AND host(inet_server_addr()) = '127.0.0.1'
+   AND coalesce(current_setting('jarvis.acceptance_id', true) = '$($Run.Marker)', false)
+   AND EXISTS (SELECT 1 FROM pg_catalog.pg_stat_ssl
+               WHERE pid = pg_backend_pid() AND ssl AND version IN ('TLSv1.2','TLSv1.3'))
+   AS acceptance_verified
+\gset
+\if :acceptance_verified
+$Body
+\else
+\echo ACCEPTANCE_TARGET_REJECTED
+SELECT 1 / 0;
+\endif
+"@
+    $conn = Connection $Run $Database $Role $HostName -NoTls:$NoTls
+    $result = Invoke-Native $Run (Pg $Run psql) @('-X','-w','-q','-A','-t','-v','ON_ERROR_STOP=1',
+        '-v','VERBOSITY=verbose',"--dbname=$conn",'-f','-') 25 (Client-Environment $Run $PasswordRole) ($inputSql + [char]10)
+    if ($ExpectedError) {
+        if ($result.Code -eq 0 -or $result.Out -match 'ACCEPTANCE_TARGET_REJECTED' -or $result.Err -notmatch $ExpectedError) {
+            throw 'negative-probe-unexpected-result'
+        }
+        return
+    }
+    if ($result.Code -ne 0) { throw "psql-failed (exit $($result.Code))" }
+    $result.Out
+}
+
+function Initialize-Roles($Run) {
+    $roles = foreach ($name in @('migrate','app','observer','backup','foreign')) {
+        "CREATE ROLE identity_accept_$name LOGIN NOINHERIT PASSWORD '$(Scram-Verifier $Run.Passwords[$name])';"
+    }
+    Sql $Run postgres boot @"
+CREATE ROLE identity_accept_owner NOLOGIN;
+$($roles -join [char]10)
+GRANT identity_accept_owner TO identity_accept_migrate WITH INHERIT FALSE, SET TRUE;
+CREATE DATABASE $($Run.Db) OWNER identity_accept_boot;
+CREATE DATABASE $($Run.Foreign) OWNER identity_accept_boot;
+REVOKE CONNECT, TEMPORARY ON DATABASE postgres, template1, $($Run.Db), $($Run.Foreign) FROM PUBLIC;
+GRANT CONNECT ON DATABASE $($Run.Db) TO identity_accept_migrate, identity_accept_app, identity_accept_observer, identity_accept_backup;
+GRANT CONNECT ON DATABASE $($Run.Foreign) TO identity_accept_foreign;
+"@ | Out-Null
+    Sql $Run $Run.Db boot @'
+BEGIN;
+REVOKE ALL ON SCHEMA public FROM PUBLIC;
+CREATE SCHEMA identity AUTHORIZATION identity_accept_owner;
+COMMIT;
+'@ | Out-Null
+    Sql $Run $Run.Foreign boot 'REVOKE ALL ON SCHEMA public FROM PUBLIC;' | Out-Null
+}
+
+function Invoke-Migration($Run) {
+    Assert-Running $Run
+    if ((Sql $Run $Run.Db migrate 'SET ROLE identity_accept_owner; SELECT current_user;') -cne 'identity_accept_owner') {
+        throw 'migration-role-mismatch'
+    }
+    $ca = [Uri]::EscapeDataString((Join-Path $Run.Root ca.crt).Replace('\','/'))
+    $location = (Join-Path $Run.Module 'src\main\resources\db\migration').Replace('\','/')
+    $variables = @{
+        FLYWAY_URL="jdbc:postgresql://127.0.0.1:15432/$($Run.Db)?sslmode=verify-full&sslrootcert=$ca&sslcert=&gssEncMode=disable&requireAuth=scram-sha-256&channelBinding=require&connectTimeout=3&socketTimeout=30"
+        FLYWAY_USER='identity_accept_migrate'; FLYWAY_PASSWORD=$Run.Passwords.migrate
+    }
+    try {
+        foreach ($goal in @('migrate','validate','info')) {
+            Maven $Run "Flyway $goal V1" @('-Pidentity-migration-tooling','-Dflyway.target=1',
+                '-Dflyway.initSql=SET ROLE identity_accept_owner',"-Dflyway.locations=filesystem:$location","flyway:$goal") 60 $variables
+        }
+    } finally { $variables.Clear() }
+    $history = Sql $Run $Run.Db boot @'
+SELECT count(*) = 1 AND bool_and(version = '1' AND success AND checksum IS NOT NULL)
+FROM identity.flyway_schema_history;
+SELECT count(*) = 7 AND bool_and(pg_get_userbyid(c.relowner) = 'identity_accept_owner')
+FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+WHERE n.nspname = 'identity' AND c.relkind = 'r';
+'@
+    if ($history -notmatch '^t\r?\nt$') { throw 'flyway-history-or-owner-mismatch' }
+    $fixture = Get-Content -Raw -LiteralPath (Join-Path $Run.Repo 'scripts\tests\identity-postgres-fixtures.sql')
+    Sql $Run $Run.Db boot ("\set run_id $($Run.Marker)" + [char]10 + $fixture) | Out-Null
+}
+
+function Test-Authentication($Run) {
+    Sql $Run $Run.Db app | Out-Null
+    Sql $Run $Run.Foreign foreign | Out-Null
+    Sql $Run $Run.Db app -PasswordRole wrong -ExpectedError 'password authentication failed'
+    Sql $Run $Run.Db app -HostName localhost -ExpectedError 'does not match host name'
+    Sql $Run $Run.Db app -NoTls -PasswordRole '' -ExpectedError 'pg_hba\.conf rejects connection.*no encryption'
+    Sql $Run $Run.Foreign app -ExpectedError 'permission denied for database'
+    Sql $Run $Run.Db foreign -ExpectedError 'permission denied for database'
+    foreach ($sql in @('CREATE TABLE identity.denied_probe(id int)','SET ROLE identity_accept_owner',
+        'SELECT * FROM identity.flyway_schema_history')) {
+        Sql $Run $Run.Db app "BEGIN; $sql; ROLLBACK;" -ExpectedError '\b42501:'
+    }
+    $probes = @(
+        @('23505',"INSERT INTO identity.role_definition VALUES ('reader')"),
+        @('23505',"INSERT INTO identity.permission_definition VALUES ('fixture.read')"),
+        @('23503',"INSERT INTO identity.role_permission VALUES ('missing','fixture.read')"),
+        @('23503',"INSERT INTO identity.role_permission VALUES ('reader','missing')"),
+        @('23514',"INSERT INTO identity.role_definition VALUES ('INVALID CODE')"),
+        @('23514',"INSERT INTO identity.permission_definition VALUES ('INVALID CODE')")
+    )
+    foreach ($probe in $probes) {
+        Sql $Run $Run.Db migrate "BEGIN; SET LOCAL ROLE identity_accept_owner; $($probe[1]); ROLLBACK;" -ExpectedError ("\b{0}:" -f $probe[0])
+    }
+    Write-Host 'PASS authentication, authorization and constraints'
+}
+
+function Invoke-Jdbc($Run, [switch]$Outage) {
+    $variables = @{ JARVIS_IDENTITY_TEST_APP_PASSWORD=$Run.Passwords.app
+        JARVIS_IDENTITY_TEST_OBSERVER_PASSWORD=$Run.Passwords.observer }
+    try {
+        if ($Outage) {
+            if ($Run.Lifecycle -ne 'stopped-verified') { throw 'outage-prerequisite-missing' }
+            Assert-Stopped $Run
+            $test = 'IdentityPostgresIT#outageConnectionFailsWithinDeadline'
+            $seconds = 60
+        } else {
+            Assert-Resources $Run
+            Assert-Running $Run
+            Measure-Postmaster $Run idle-before-jdbc
+            $test = 'IdentityPostgresIT'
+            $seconds = 300
+        }
+        $outageFlag = $Outage.IsPresent.ToString().ToLowerInvariant()
+        $arguments = @('-DforkCount=0',"-Dtest=$test",'-Djarvis.identity.acceptance=true',
+            "-Djarvis.identity.acceptance.outage=$outageFlag",'test')
+        $output = Checked $Run 'Identity JDBC acceptance' $Run.Java ($Run.MavenArgs + $arguments) $seconds $variables
+        $summary = 'Tests run: 9, Failures: 0, Errors: 0, Skipped: 1'
+        if ($Outage) { $summary = 'Tests run: 1, Failures: 0, Errors: 0, Skipped: 0' }
+        if (!$output.Contains($summary)) { throw 'jdbc-test-summary-mismatch' }
+        Write-Host "PASS JDBC $summary"
+        foreach ($line in ($output -split '\r?\n')) {
+            if ($line -match '^IDENTITY_RECONCILIATION request=[0-9a-f-]{36} outcome=(committed|rolled-back)$' -or
+                $line -match '^IDENTITY_ACTOR_DISABLE_RACE winner=(grant|disable)$') { Write-Host $line }
+        }
+    } finally { $variables.Clear() }
+}
+
+function Snapshot($Run, [string]$Database) {
+    $sql = Get-Content -Raw -LiteralPath (Join-Path $Run.Repo 'scripts\tests\identity-postgres-snapshot.sql')
+    Sql $Run $Database boot $sql
+}
+
+function Test-Restart($Run) {
+    $before = Snapshot $Run $Run.Db
+    Stop-Cluster $Run
+    Invoke-Jdbc $Run -Outage
+    Start-Cluster $Run
+    if (!$before -or (Snapshot $Run $Run.Db) -cne $before) { throw 'restart-snapshot-mismatch' }
+    Write-Host 'PASS bounded JDBC outage and restart persistence'
+}
+
+function Test-BackupRestore($Run) {
+    Assert-Resources $Run
+    Assert-Running $Run
+    $dump = Join-Path $Run.Root identity.dump
+    $source = Connection $Run $Run.Db backup
+    Sql $Run $Run.Db backup 'SELECT count(*) FROM identity.flyway_schema_history;' | Out-Null
+    Checked $Run 'least-privilege backup' (Pg $Run pg_dump) @('-w','--format=custom','--schema=identity',
+        "--file=$dump","--dbname=$source") 60 (Client-Environment $Run backup) | Out-Null
+    Sql $Run postgres boot @"
+CREATE DATABASE $($Run.Restore) TEMPLATE template0 OWNER identity_accept_boot;
+REVOKE CONNECT, TEMPORARY ON DATABASE $($Run.Restore) FROM PUBLIC;
+GRANT CONNECT ON DATABASE $($Run.Restore) TO identity_accept_migrate, identity_accept_app, identity_accept_observer, identity_accept_backup;
+"@ | Out-Null
+    $restore = Connection $Run $Run.Restore boot
+    Sql $Run $Run.Restore boot 'REVOKE ALL ON SCHEMA public FROM PUBLIC;' | Out-Null
+    Checked $Run 'restore archive with ownership and ACLs' (Pg $Run pg_restore) @('-w','--exit-on-error','--single-transaction',
+        "--dbname=$restore",$dump) 60 (Client-Environment $Run boot) | Out-Null
+    $before = Snapshot $Run $Run.Db
+    if (!$before -or $before -cne (Snapshot $Run $Run.Restore)) { throw 'restore-snapshot-mismatch' }
+    Write-Host 'PASS restored history, data, audit, ownership and ACLs'
+}
+
+function Remove-ApprovedRoot($Run, [string]$Cleanup) {
+    if ($Run.Lifecycle -ne 'stopped-verified' -or $Cleanup -cne $Run.Root -or
+        [IO.Path]::GetFullPath($Cleanup) -cne $Run.Root) { throw 'cleanup-prerequisite-missing' }
+    Assert-Stopped $Run
+    Assert-Private $Run.Root $Run.Sid -Protected
+    for ($path = Split-Path -Parent $Run.Root; $path; $path = Split-Path -Parent $path) {
+        Assert-Private $path $Run.Sid -Ancestor
+    }
+    $allowed = @('run-id.txt','recovery.dpapi','ca.key','ca.crt','ca.srl','server.key','server.csr','server.ext',
+        'server.crt','data','server.log','identity.dump')
+    foreach ($entry in Get-ChildItem -LiteralPath $Run.Root -Force) {
+        if ($entry.Name -cnotin $allowed -or ($entry.PSIsContainer -ne ($entry.Name -ceq 'data')) -or
+            ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'cleanup-unrecognized-entry' }
+    }
+    if ((Get-Content -LiteralPath (Join-Path $Run.Root run-id.txt) -Raw) -cne $Run.Marker) { throw 'cleanup-marker-mismatch' }
+    $dirs = New-Object 'Collections.Generic.Stack[string]'
+    $dirs.Push($Run.Root)
+    while ($dirs.Count) {
+        foreach ($entry in Get-ChildItem -LiteralPath ($dirs.Pop()) -Force) {
+            if ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'cleanup-reparse-entry' }
+            $acl = Get-Acl -LiteralPath $entry.FullName
+            if ($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $Run.Sid) { throw 'cleanup-owner-mismatch' }
+            if ($acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier]) | Where-Object {
+                $_.AccessControlType -eq 'Allow' -and $_.IdentityReference.Value -notin @($Run.Sid,'S-1-5-18','S-1-5-32-544')
+            }) { throw 'cleanup-acl-mismatch' }
+            if ($entry.PSIsContainer) { $dirs.Push($entry.FullName) }
+        }
+    }
+    Assert-Stopped $Run
+    Remove-Item -LiteralPath $Run.Root -Recurse -Force
+    if (Test-Path -LiteralPath $Run.Root) { throw 'cleanup-incomplete' }
+    Write-Host 'CLEANUP removed approved disposable root'
+}
+
+function Invoke-Acceptance($Run, [string]$Revision, [bool]$Approved, [string]$Cleanup) {
+    try {
+        if (!$Approved) { throw 'live-approval-required' }
+        Assert-Owner $Run $Revision $Cleanup
+        $Run.Stage = 'preflight'
+        Guard $Run
+        Assert-Ports $Run
+        Assert-Resources $Run
+        Initialize-Tools $Run
+        Test-OfflineDependencies $Run
+        $Run.Stage = 'private-provisioning'
+        Guard $Run
+        Assert-Resources $Run
+        Initialize-Cluster $Run
+        $Run.Stage = 'startup'
+        Start-Cluster $Run
+        $Run.Stage = 'roles'
+        Initialize-Roles $Run
+        $Run.Stage = 'migration-and-fixtures'
+        Invoke-Migration $Run
+        $Run.Stage = 'authentication-and-constraints'
+        Test-Authentication $Run
+        $Run.Stage = 'jdbc-and-reconciliation'
+        Invoke-Jdbc $Run
+        Measure-Postmaster $Run after-jdbc
+        $Run.Stage = 'outage-and-restart'
+        Test-Restart $Run
+        $Run.Stage = 'backup-and-restore'
+        Test-BackupRestore $Run
+        Measure-Postmaster $Run after-restore
+        $Run.Stage = 'shutdown'
+        Stop-Cluster $Run
+        if ($Cleanup) {
+            $Run.Stage = 'cleanup'
+            Remove-ApprovedRoot $Run $Cleanup
+        } else { Write-Host 'RETAIN private disposable artifacts' }
+        Write-Host "PASS Identity PostgreSQL V1 acceptance revision=$Revision run=$($Run.Marker)"
+        return 0
+    } catch {
+        $reason = $_.Exception.Message
+        if ($reason -notmatch '^(?:[a-z]+(?:-[a-z]+)+|timeout|command-failed \([a-zA-Z0-9 .,-]+ exit -?\d+\)|psql-failed \(exit \d+\))$') {
+            $reason = 'prerequisite-or-operation-failed'
+        }
+        Write-Host "FAIL stage=$($Run.Stage) reason=$reason lifecycle=$($Run.Lifecycle)"
+        if ($Run.Stage -in @('roles','migration-and-fixtures','jdbc-and-reconciliation','backup-and-restore')) {
+            Write-Host 'HOLD writes may have committed. Reconcile the private run before any retry.'
+        }
+        if ($Run.Lifecycle -eq 'running-verified') {
+            try { Stop-Cluster $Run } catch { Write-Host 'HOLD shutdown could not be verified' }
+        }
+        Write-Host "HOLD cleanup skipped lifecycle=$($Run.Lifecycle)"
+        return 1
+    } finally { $Run.Passwords.Clear() }
+}
+
+if ($MyInvocation.InvocationName -ne '.') {
+    $run = New-Run (Split-Path -Parent $PSScriptRoot)
+    exit (Invoke-Acceptance $run $ExpectedRevision $ApproveLive.IsPresent $CleanupRoot)
+}

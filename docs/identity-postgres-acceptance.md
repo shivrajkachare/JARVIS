@@ -1,23 +1,66 @@
 # Isolated Identity PostgreSQL acceptance
 
-The temporary laptop is **blocked for a live run under the current workspace permissions**. On 2 December 2026 the proposed ignored location's parent granted inherited modify access to Authenticated Users and read access to Builtin Users. An ordinary new child there would expose fixture credentials, TLS keys or database state to other local principals. No alternate approved private directory was verified. The PowerShell script parsed successfully, but the current PowerShell execution policy blocked launching the file. The procedure requires an approved private location and a permitted script execution context before any provisioning.
+## Resume V1 as the private checkout owner
 
-| Local time | Available RAM | Pages input/s | Commit |
-| --- | ---: | ---: | ---: |
-| 12:16:01 | 1,914.55 MiB | 0 | 65% |
-| 12:16:07 | 1,851.03 MiB | 0 | 65% |
+Use ordinary Windows PowerShell under the approved local SID ending in 1003. The owner confirmed the private checkout at `C:\Users\91883_fguq5ef\Documents\JARVIS-isolated` and base revision `eb948a37ae9257008ea63c36619a5430e5f27218`. The empty-root guard passed. Two resource samples showed 1,584 and 1,572 MiB available, zero pages input/s and 71% commit. The runner takes fresh samples. The Codex account ending in 1007 cannot use the private checkout.
 
-D: had 82.61 GiB free and C: had 71.11 GiB free. Read-only inventory found PostgreSQL 18.7 `postgres`, `initdb`, `pg_ctl`, `psql`, `pg_isready`, `pg_dump`, `pg_restore` and `pg_controldata`. Git for Windows supplied OpenSSL 3.5.9. No TCP entries were observed on 15432 or 15433 during inventory and the IPv4 exclusion list was empty. CIM confirmed executable path and owner SID for the querying PowerShell process. PostgreSQL listener ownership and child-process behavior still require evidence from a later approved run. PostgreSQL supports initializing and running a standalone cluster as its ordinary OS owner. Windows service registration is a separate operation. The existing instance on 5432 was outside this check. [initdb](https://www.postgresql.org/docs/18/app-initdb.html) · [pg_ctl](https://www.postgresql.org/docs/18/app-pg-ctl.html)
+Review and transfer the runner and its fixtures at a new clean commit. Set `$reviewedRevision` to the independently verified full commit SHA from that transfer. Use the existing protected owner-only checkout and empty `backend\identity-security\target\identity-postgres-acceptance` directory. Keep the current ACLs. The runner authenticates the full Windows SID, requires that same SID as checkout and root owner, checks trusted ancestors, rejects elevation, and reuses the existing isolation guard.
 
-The later offline harness build was stopped before Maven by paging. A first preflight aborted on its first sample. The full retry returned exit 9. The new Java test remains uncompiled. The intended offline validation is ordinary `test` with the cached wrapper, then explicit `-Dtest=IdentityPostgresIT -Djarvis.identity.acceptance=false test`. The second command must fail in setup with the opt-in message before any socket access. PowerShell parsing and source checks are separate from compiling or executing the harness.
+```powershell
+Set-Location -LiteralPath 'C:\Users\91883_fguq5ef\Documents\JARVIS-isolated'
+powershell.exe -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File .\scripts\Invoke-IdentityPostgresAcceptance.ps1 -ExpectedRevision $reviewedRevision -ApproveLive
+```
 
-| Local time | Available RAM | Pages input/s | Commit |
-| --- | ---: | ---: | ---: |
-| 12:19:58 | 1,046.87 MiB | 71 | 67% |
-| 12:22:06 | 919.80 MiB | 674 | 69% |
-| 12:22:11 | 1,003.72 MiB | 10,986 | 68% |
+`-ApproveLive` authorizes temporary synthetic secrets and TLS, initialization, two verified starts, V1 DDL and fixture writes, bounded interruption and commit fault simulation, backup, restore and shutdown. It also authorizes a process-only script policy for the invocation shown. Obtain a separate exact-root cleanup approval to add `-CleanupRoot 'C:\Users\91883_fguq5ef\Documents\JARVIS-isolated\backend\identity-security\target\identity-postgres-acceptance'` to that invocation. Without it, the runner retains the stopped cluster, keys and dump privately. The switch authorizes cleanup on success only. Reprovision an empty approved root before a new run if it was removed. Never run Maven clean while acceptance artifacts exist.
 
-## Proposed operations for separate approval
+The preflight requires PostgreSQL 18.7 binaries in the installation used by the guard, Git's OpenSSL 3, `JAVA_HOME` for JDK 21, the cached pinned Maven Wrapper 3.10.2 distribution, and offline Identity, Surefire, dependency plugin and Flyway dependencies. Maven writes into the private module's ignored `target\maven-repository` and reads the owner's `.m2\repository` as a tail. If needed, copy an owner-reviewed Maven Central cache, including its provenance metadata, from the primary checkout into the private module's cache before starting. A cache miss stops before provisioning. The runner does not download or alter repository provenance. It resolves the plugin and invokes an intentional pgJDBC socket-factory failure to verify the Flyway goal is executable offline before any database socket can open. The runner requires at least 2 GiB of free disk for the cluster and backup, 640 MiB available RAM, pages input/s at most 50 and commit below 85% on both samples. It uses one 192 MiB Maven/test JVM at a time and verifies IPv4 and IPv6 exclusions for both proposed ports.
+
+Expect sanitized `CHECK`, `RESOURCE`, `START` and `STOP` records. Exit 0 requires the final `PASS Identity PostgreSQL V1 acceptance` line with the exact revision and run marker. Resource reporting includes startup duration, postmaster working set and lifetime peak, cumulative CPU and peak sampled CPU share of host capacity. The report covers the postmaster process. The V1 tests exercise exact TLS/SCRAM identity, scoped roles, migration history, denied auth and access, constraints, concurrent grants/disable, required-audit rollback, tagged client interruption, synthetic lost commit acknowledgment with fresh-session reconciliation, JDBC outage, restart persistence and logical restore within the disposable cluster.
+
+Exit 1 reports a stage, reason and lifecycle. A write failure or timeout can represent a committed operation. Preserve the run and reconcile it before authorizing another attempt. The fixture injects SQLSTATE 08007 after a real commit and separately closes the tagged connection before commit. It checks the expected state and request-scoped audit via new verified sessions. A real connection-loss incident remains separate. If startup or process identity is uncertain, the runner executes no SQL or shutdown request against that process. Review the private marker, server log, postmaster metadata and listener ownership as the owner. Before a separate recovery shutdown, independently rerun the existing guard with `-VerifyRunning` and verify the exact PID, directory and port. Any unverified shutdown or unexpected artifact blocks cleanup. Keep retained logs, dump and keys inside the private root.
+
+The retained `recovery.dpapi` bundle contains generated credentials encrypted for the approved Windows user. Its DPAPI entropy is the ASCII UUID in `run-id.txt`. Any separately approved forensic recovery must use the same owner and verified disposable endpoint and keep decrypted values in memory. Keep `bootstrap.pw` limited to initialization and clear decrypted process inputs on exit.
+
+### Publish or transfer the reviewed runner
+
+Use owner PowerShell in `D:\JARVIS` with an empty Git index. Stage the five source/fixture paths and the Identity acceptance guide explicitly. Stage only the new Identity owner-run checkpoint hunks in the two mixed documentation files. Review the staged diff before committing. This keeps the pending Task/Desktop implementation and its documentation out of the runner commit.
+
+```powershell
+Set-Location -LiteralPath 'D:\JARVIS'
+git diff --cached --quiet
+if ($LASTEXITCODE -ne 0) { throw 'Review the existing index before staging.' }
+git add -- scripts/Invoke-IdentityPostgresAcceptance.ps1 scripts/tests/Test-IdentityPostgresAcceptance.ps1 scripts/tests/identity-postgres-maven-settings.xml scripts/tests/identity-postgres-snapshot.sql backend/identity-security/src/test/java/com/jarvis/identity/domain/IdentityPostgresIT.java docs/identity-postgres-acceptance.md
+if ($LASTEXITCODE -ne 0) { throw 'Cannot stage Identity acceptance files.' }
+git add -p -- AGENTS.md docs/implementation-acceptance-roadmap.md
+if ($LASTEXITCODE -ne 0) { throw 'Cannot stage Identity checkpoint hunks.' }
+git diff --cached --check
+if ($LASTEXITCODE -ne 0) { throw 'Fix the staged diff before committing.' }
+git diff --cached
+```
+
+After explicit commit approval and staged review, transfer the commit locally as shown below. This requires an independently clean private checkout. GitHub publication is optional for the local transfer and requires separate approval.
+
+```powershell
+git commit -m "Add owner-run Identity PostgreSQL V1 acceptance"
+if ($LASTEXITCODE -ne 0) { throw 'Commit failed.' }
+$reviewedRevision = (git rev-parse HEAD).Trim()
+if ($LASTEXITCODE -ne 0 -or $reviewedRevision -notmatch '^[0-9a-f]{40}$') { throw 'Cannot read the reviewed revision.' }
+Set-Location -LiteralPath 'C:\Users\91883_fguq5ef\Documents\JARVIS-isolated'
+if (git status --porcelain) { throw 'Private checkout has pending changes.' }
+if ($LASTEXITCODE -ne 0) { throw 'Cannot inspect the private checkout.' }
+git fetch 'D:\JARVIS' $reviewedRevision
+if ($LASTEXITCODE -ne 0 -or (git rev-parse FETCH_HEAD).Trim() -cne $reviewedRevision) { throw 'Transfer verification failed.' }
+git switch --detach $reviewedRevision
+if ($LASTEXITCODE -ne 0 -or (git rev-parse HEAD).Trim() -cne $reviewedRevision) { throw 'Private HEAD verification failed.' }
+```
+
+### Offline validation
+
+The existing Python 3.12 POC virtual environment ran `infrastructure/kafka-poc/python-client/.venv/Scripts/python.exe -B scripts/tests/test_foundation_contracts.py`. All six foundation checks passed, exit 0.
+
+Windows PowerShell 5.1 ran the test file through `Parser.ParseFile(...).GetScriptBlock()` in the existing shell. Eleven orchestration scenarios passed with exit 0, including approval and dependency rejection, startup and ownership failure, uncertain writes, and unverified shutdown. The fixture also checked native exit and timeout handling, SCRAM formatting, path and connection derivation for both checkouts, and cleanup refusal. Java 21 `javac -J-Xmx96m --release 21` compiled the extended fixture with the cached dependencies, exit 0. Offline Maven `-o -B -ntp -C -Pidentity-migration-tooling flyway:info` exited 1 while resolving the Spring Boot parent from the sandbox cache. The private checkout cache remains to be checked by the owner. Live PostgreSQL acceptance is pending.
+
+## Historical manual procedure and acceptance criteria
 
 ### Resume validation
 
