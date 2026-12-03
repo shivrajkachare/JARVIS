@@ -16,6 +16,80 @@ function Assert-True($Condition, [string]$Description) {
     if (!$Condition) { throw $Description }
 }
 
+function Assert-ProbeOutcome([scriptblock]$Probe, [string]$Expected) {
+    $observed = ''
+    try { & $Probe | Out-Null } catch { $observed = $_.Exception.Message }
+    Assert-True ($observed -ceq $Expected) "probe outcome '$observed', expected '$Expected'"
+}
+
+& {
+    function Get-Counter($Counter, $SampleInterval, [switch]$Continuous, $ErrorAction) {
+        Assert-True ($SampleInterval -eq 5 -and $Continuous -and $ErrorAction -eq 'Stop') 'counter cadence'
+        $start = [datetime]::Now.AddSeconds(-1)
+        foreach ($reading in $case.Readings) {
+            $clock.ElapsedMilliseconds = $clock.Reads * 5000
+            $stamp = $start.AddMilliseconds($clock.Reads++)
+            $values = @(640.0,50.0,84.99)
+            switch ($reading) {
+                'spike' { $values[1] = 123.95 }
+                'ram' { $values[0] = 639.0 }
+                'commit' { $values[2] = 85.0 }
+                'deadline' { $clock.ElapsedMilliseconds = 180000 }
+                'gap' { $clock.ElapsedMilliseconds += 6000 }
+                'invalid' { $values[1] = [double]::NaN }
+                'stale' { $stamp = $stamp.AddSeconds(-6) }
+                'duplicate-timestamp' { $stamp = $start }
+                'denied' { throw 'provider-access-denied' }
+            }
+            $samples = @(for ($index = 0; $index -lt 3; $index++) {
+                if ($reading -eq 'missing' -and $index -eq 2) { continue }
+                $path = $Counter[$index]
+                if ($reading -eq 'duplicate-path') { $path = $Counter[0] }
+                [pscustomobject]@{ Status=0; CookedValue=$values[$index]; Path=('\\' + [Environment]::MachineName + $path) }
+            })
+            [pscustomobject]@{ Timestamp=$stamp; CounterSamples=$samples }
+        }
+    }
+    $cases = @(
+        @{ Readings=@('pass','pass'); Reason='resource-stabilized' },
+        @{ Readings=@('spike','pass','pass'); Reason='resource-stabilized' },
+        @{ Readings=@('pass','spike','pass','pass'); Reason='resource-stabilized' },
+        @{ Readings=@('spike','pass','spike','pass','spike','pass','pass'); Reason='resource-stabilized' },
+        @{ Readings=(@('spike') * 36 + 'deadline'); Reason='resource-gate-rejected' },
+        @{ Readings=@('pass','ram','pass','pass'); Reason='resource-stabilized' },
+        @{ Readings=@('pass','commit','pass','pass'); Reason='resource-stabilized' },
+        @{ Readings=@('pass','deadline'); Reason='resource-gate-rejected' },
+        @{ Readings=@('denied'); Reason='provider-access-denied' },
+        @{ Readings=@('missing'); Reason='resource-sample-unavailable' },
+        @{ Readings=@('invalid'); Reason='resource-sample-unavailable' },
+        @{ Readings=@('stale'); Reason='resource-sample-unavailable' },
+        @{ Readings=@('duplicate-path'); Reason='resource-sample-unavailable' },
+        @{ Readings=@('pass','duplicate-timestamp'); Reason='resource-sample-unavailable' },
+        @{ Readings=@('pass','gap'); Reason='resource-sample-unavailable' }
+    )
+    foreach ($case in $cases) {
+        $clock = @{ ElapsedMilliseconds=0; Reads=0 }
+        $reason = ''
+        try { Wait-ResourceSamples $clock } catch { $reason = $_.Exception.Message }
+        Assert-True ($reason -ceq $case.Reason -and $clock.Reads -eq $case.Readings.Length) "resource fixture $($case.Readings -join ','): $reason"
+    }
+    function Invoke-Native($Run, $File, $Arguments, $Seconds, $Variables, [switch]$ResourceProgress) {
+        Assert-True ($Seconds -eq 180 -and $ResourceProgress -and $Arguments -contains '-EncodedCommand') 'outer deadline'
+        if ($nativeCase -eq 'timeout') { throw 'native-process-timeout' }
+        if ($nativeCase -eq 'stale-result') {
+            return @{ Code=0; Out="RESOURCE_SAMPLE_UTC_TICKS $([datetime]::UtcNow.AddSeconds(-6).Ticks)"; Err='' }
+        }
+        @{ Code=2; Out=''; Err='' }
+    }
+    foreach ($nativeCase in 'timeout','invalid','stale-result') {
+        $reason = ''
+        try { Assert-Resources (New-Run $repo) } catch { $reason = $_.Exception.Message }
+        $expected = if ($nativeCase -eq 'timeout') { 'resource-gate-rejected' } else { 'resource-sample-unavailable' }
+        Assert-True ($reason -ceq $expected) "native telemetry case $nativeCase"
+    }
+    Write-Host 'PASS 18 resource stabilization scenarios'
+}
+
 $fixture = New-Run $repo
 $fixture.Module = $repo
 foreach ($path in @('D:\JARVIS','C:\Users\91883_fguq5ef\Documents\JARVIS-isolated')) {
@@ -174,11 +248,6 @@ try {
         }
         $case.Result
     }
-    function Assert-ProbeOutcome([scriptblock]$Probe, [string]$Expected) {
-        $observed = ''
-        try { & $Probe | Out-Null } catch { $observed = $_.Exception.Message }
-        Assert-True ($observed -ceq $Expected) "probe outcome '$observed', expected '$Expected'"
-    }
     $script:probeGuardCalls = 0
     $mode = 'connection'
     $reason = 'FATAL:  password authentication failed for user "identity_accept_app"'
@@ -230,6 +299,7 @@ try {
         $marker.ToString()
     }
     function Select-String($LiteralPath, $Pattern) {
+        if ($case -eq 'config-marker') { return @{ Line = "jarvis.acceptance_id = 'other'" } }
         @{ Line = "jarvis.acceptance_id = '$marker'" }
     }
     function Get-CimInstance($Class, $Filter, $OperationTimeoutSec) {
@@ -260,6 +330,7 @@ try {
         if ($case -eq 'appeared' -and $script:processReads -eq 2) { $processes += New-ProcessFixture 500 10 pg_ctl.exe 8 1 }
         if ($case -eq 'disposable') { $processes += New-ProcessFixture 500 10 postgres.exe 8 1 ('postgres -D "' + $run.Data + '"') }
         if ($case -eq 'launcher') { $processes += New-ProcessFixture 500 10 cmd.exe 8 1 'cmd.exe /C start /B postgres.exe -D data' }
+        if ($case -eq 'competing-runner') { $processes += New-ProcessFixture 500 10 powershell.exe 8 1 'powershell.exe -File Invoke-IdentityPostgresAcceptance.ps1' }
         if ($case -eq 'inaccessible-shell') { $processes += New-ProcessFixture 500 10 cmd.exe 8 1 }
         if ($case -eq 'unknown') { $processes += New-ProcessFixture 500 10 postgres.exe 8 }
         if ($case -eq 'shell') {
@@ -281,13 +352,17 @@ try {
         })
         @{ Services=$services; Processes=$processes; Candidates=$candidates }
     }
-    function Test-Path($LiteralPath) { $case -eq 'pid-file' }
+    function Test-Path($LiteralPath) {
+        ($case -eq 'pid-file' -and $LiteralPath -like '*postmaster.pid') -or
+            ($case -eq 'startup-artifact' -and $LiteralPath -like '*postmaster.opts')
+    }
     function Assert-Ports($Run) { if ($case -eq 'port') { throw 'proposed-port-occupied' } }
-    function Checked($Run, $Label, $File, $Arguments, $Seconds, $Variables) {
-        Assert-True ($Label -eq 'verify clean cluster state' -and $File -like '*pg_controldata.exe' -and
+    function Invoke-Native($Run, $File, $Arguments, $Seconds, $Variables) {
+        Assert-True ($File -like '*pg_controldata.exe' -and
             $Arguments[0] -ceq $Run.Data) 'retained verification uses only the control file utility'
-        if ($case -eq 'dirty') { return 'Database cluster state: in production' }
-        'Database cluster state: shut down'
+        $state = if ($case -eq 'dirty') { 'in production' } else { 'shut down' }
+        $warning = if ($case -eq 'bad-control') { 'fixture CRC warning' } else { '' }
+        @{Code=0; Out="Database cluster state: $state"; Err=$warning}
     }
     $expected = @{
         tree='private-path-invalid'; marker='retained-marker-mismatch'
@@ -295,7 +370,7 @@ try {
         port='proposed-port-occupied'; dirty='shutdown-control-state-invalid'
         stopped=''; shell=''; 'empty-processes'=''; changed='retained-process-evidence-changed'
     }
-    foreach ($name in @('disposable','launcher','inaccessible-shell','unknown','owner-failure','owner-conflict',
+    foreach ($name in @('disposable','launcher','competing-runner','inaccessible-shell','unknown','owner-failure','owner-conflict',
         'pid-reuse','ancestry','session','service-config','service-changed','appeared')) {
         $expected[$name] = 'retained-process-identity-unresolved'
     }
@@ -306,6 +381,59 @@ try {
         Assert-True ($reason -ceq $expected[$case]) "retained case $case returned '$reason'"
     }
     Write-Host "PASS $($expected.Count) retained recovery scenarios"
+    $expected['pid'] = ''
+    $expected['empty-processes'] = 'retained-process-evidence-unavailable'
+    $expected['config-marker'] = 'retained-config-marker-mismatch'
+    $expected['startup-artifact'] = 'never-started-contradictory-artifacts'
+    $expected['bad-control'] = 'shutdown-control-state-invalid'
+    foreach ($case in $expected.Keys) {
+        $script:processReads = 0
+        $reason = ''
+        try { Invoke-NeverStartedRecovery $run ('a' * 40) $run.Root $marker 'verify' } catch { $reason = $_.Exception.Message }
+        Assert-True ($reason -ceq $expected[$case] -and ($reason -or $null -eq $run.ServerPid)) "never-started case $case returned '$reason'"
+    }
+    Write-Host "PASS $($expected.Count) never-started recovery scenarios"
+}
+
+& {
+    $root = (New-Run $repo).Root
+    $marker = [guid]::NewGuid()
+    $archive = "$root-retained-$marker"
+    $history = @("$root-retained-3d98219f-8949-4504-b56e-6625ab60efad",
+        "$root-retained-df702b55-1b03-4617-9759-1e21ccfd04d3",
+        (Join-Path (Split-Path -Parent $root) maven-repository))
+    $disk = @{}
+    foreach ($path in $history + $root) { $disk[$path] = 'fixture-acl' }
+    function Test-Path($LiteralPath) { $disk.ContainsKey($LiteralPath) }
+    function Get-Acl($LiteralPath) { @{Sddl=$disk[$LiteralPath]} }
+    function Assert-Private($Path, $Sid, [switch]$Protected) { Assert-True ($disk.ContainsKey($Path) -and $Protected) 'private fixture path' }
+    function Get-ChildItem($LiteralPath, [switch]$Force) { }
+    function Verify-RetainedRun($Run, $Revision, $ExactRoot, $Marker, $PreviousPid) {
+        Assert-True ($null -eq $PreviousPid -and $disk.ContainsKey($ExactRoot) -and $Run.Root -ceq $ExactRoot) 'reverify exact path with absent PID'
+        $Run.Sid = 'fixture-owner'
+    }
+    function Move-RetainedDirectory($Source, $Destination) {
+        Assert-True ($Source -ceq $root -and $Destination -ceq $archive -and !$disk.ContainsKey($Destination)) 'exact non-overwriting move'
+        $disk[$Destination] = $disk[$Source]
+        $disk.Remove($Source)
+    }
+    function New-ProtectedDirectory($Path, $Security) {
+        if ($case -eq 'partial') { throw 'fixture-create-failed' }
+        Assert-True ($Path -ceq $root -and !$disk.ContainsKey($Path)) 'fresh canonical root creation'
+        $disk[$Path] = $Security.Sddl
+    }
+    $disk[$archive] = 'existing-collision'
+    Assert-ProbeOutcome { Invoke-NeverStartedRecovery (New-Run $repo) ('a' * 40) $root $marker archive } 'never-started-archive-collision'
+    Assert-True ($disk[$archive] -ceq 'existing-collision' -and $disk.ContainsKey($root)) 'collision preserves both paths'
+    $disk.Remove($archive)
+    $case = 'partial'
+    Assert-ProbeOutcome { Invoke-NeverStartedRecovery (New-Run $repo) ('a' * 40) $root $marker archive } 'fixture-create-failed'
+    Assert-True ($disk.ContainsKey($archive) -and !$disk.ContainsKey($root)) 'partial recovery preserves archive'
+    $case = 'resume'
+    Invoke-NeverStartedRecovery (New-Run $repo) ('a' * 40) $root $marker create
+    Assert-True ($disk[$archive] -ceq $disk[$root]) 'resumed root uses archive ACL'
+    foreach ($path in $history) { Assert-True ($disk[$path] -ceq 'fixture-acl') 'history and Maven cache preserved' }
+    Write-Host 'PASS archive collision, partial recovery and preservation'
 }
 
 $fixture = New-Run $repo
@@ -338,6 +466,7 @@ Write-Host 'PASS 4 Flyway rejection classifier cases'
 
 function Assert-Owner($Run, $Revision, $Cleanup) {
     if ($script:scenario -eq 'owner') { throw 'owner-checkout-or-revision-invalid' }
+    $Run.Sid = 'fixture-owner'
 }
 function Guard($Run, [switch]$Running) {
     if ($script:scenario -eq 'guard' -or ($Running -and ($script:scenario -eq 'identity' -or
@@ -345,7 +474,16 @@ function Guard($Run, [switch]$Running) {
     if ($Running) { 101 }
 }
 function Assert-Ports($Run) { }
-function Assert-Resources($Run) { if ($script:scenario -eq 'resources') { throw 'resource-gate-rejected' } }
+function Assert-Resources($Run) {
+    if ($script:scenario -eq 'resources' -or
+        ($script:scenario -eq 'startup-resources' -and $Run.Stage -eq 'startup') -or
+        ($script:scenario -eq 'restart-resources' -and $Run.Stage -eq 'outage-and-restart') -or
+        ($script:scenario -eq 'backup-resources' -and $Run.Stage -eq 'backup-and-restore') -or
+        ($script:scenario -eq 'jdbc-resources' -and $Run.Stage -eq 'jdbc-and-reconciliation')) { throw 'resource-gate-rejected' }
+}
+function Assert-Private($Path, $Sid, [switch]$Protected) { }
+function Assert-RunMarker($Run, $Marker) { }
+function Assert-NeverStartedArtifacts($Run) { }
 function Initialize-Tools($Run) { }
 function Test-OfflineDependencies($Run) { if ($script:scenario -eq 'cache') { throw 'offline-dependencies-missing' } }
 function Initialize-Cluster($Run) { $script:calls.Add('provision'); $Run.Passwords.app = 'fixture-only' }
@@ -357,7 +495,9 @@ function Checked($Run, $Label, $File, $Arguments, $Seconds, $Variables, [switch]
     if ($Label -eq 'fast shutdown') { $script:calls.Add('stop') }
 }
 function Measure-Postmaster($Run, $Phase) { }
-function Assert-Stopped($Run) { if ($script:scenario -eq 'shutdown') { throw 'shutdown-unverified' } }
+function Assert-Stopped($Run) {
+    if ($script:scenario -eq 'shutdown' -and $Run.Lifecycle -eq 'shutdown-unverified') { throw 'shutdown-unverified' }
+}
 function Initialize-Roles($Run) { $script:calls.Add('sql') }
 function Invoke-Migration($Run) {
     $script:calls.Add('migration')
@@ -370,6 +510,9 @@ function Invoke-Jdbc($Run, [switch]$Outage) {
     if ($Outage) {
         Assert-True ($Run.Lifecycle -eq 'stopped-verified') 'outage requires verified shutdown'
         $script:calls.Add('outage')
+    } else {
+        Assert-Resources $Run
+        Assert-Running $Run
     }
 }
 function Snapshot($Run, $Database) {
@@ -377,7 +520,7 @@ function Snapshot($Run, $Database) {
     $script:calls.Add('snapshot')
     'fixture-snapshot'
 }
-function Test-BackupRestore($Run) { }
+function Test-BackupRestore($Run) { Assert-Resources $Run; Assert-Running $Run }
 function Remove-ApprovedRoot($Run, $Cleanup) { $script:calls.Add('cleanup') }
 
 $cases = @(
@@ -387,6 +530,10 @@ $cases = @(
     @{ Name='owner'; Approved=$true; Code=1; Calls=''; Lifecycle='never-started' }
     @{ Name='guard'; Approved=$true; Code=1; Calls=''; Lifecycle='never-started' }
     @{ Name='resources'; Approved=$true; Code=1; Calls=''; Lifecycle='never-started' }
+    @{ Name='startup-resources'; Approved=$true; Code=1; Calls='provision'; Lifecycle='never-started' }
+    @{ Name='jdbc-resources'; Approved=$true; Code=1; Calls='provision,sql,migration,stop'; Lifecycle='stopped-verified' }
+    @{ Name='restart-resources'; Approved=$true; Code=1; Calls='provision,sql,migration,snapshot,stop,outage'; Lifecycle='stopped-verified' }
+    @{ Name='backup-resources'; Approved=$true; Code=1; Calls='provision,sql,migration,snapshot,stop,outage,snapshot,stop'; Lifecycle='stopped-verified' }
     @{ Name='cache'; Approved=$true; Code=1; Calls=''; Lifecycle='never-started' }
     @{ Name='startup'; Approved=$true; Code=1; Calls='provision'; Lifecycle='startup-unverified' }
     @{ Name='identity'; Approved=$true; Code=1; Calls='provision'; Lifecycle='startup-unverified' }

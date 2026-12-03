@@ -1,11 +1,17 @@
 [CmdletBinding(DefaultParameterSetName='Live')]
 param(
-    [Parameter(ParameterSetName='Live')][Parameter(Mandatory, ParameterSetName='Retained')][string]$ExpectedRevision,
+    [Parameter(ParameterSetName='Live')][Parameter(Mandatory, ParameterSetName='Retained')]
+    [Parameter(Mandatory, ParameterSetName='NeverStarted')][string]$ExpectedRevision,
     [Parameter(ParameterSetName='Live')][switch]$ApproveLive,
     [Parameter(ParameterSetName='Live')][string]$CleanupRoot,
     [Parameter(Mandatory, ParameterSetName='Retained')][string]$VerifyRetainedRoot,
-    [Parameter(Mandatory, ParameterSetName='Retained')][guid]$RetainedMarker,
+    [Parameter(Mandatory, ParameterSetName='Retained')]
+    [Parameter(Mandatory, ParameterSetName='NeverStarted')][guid]$RetainedMarker,
     [Parameter(Mandatory, ParameterSetName='Retained')][ValidateRange(1,2147483647)][int]$RetainedPid,
+    [Parameter(Mandatory, ParameterSetName='NeverStarted')][string]$VerifyNeverStartedRoot,
+    [Parameter(ParameterSetName='NeverStarted')][switch]$ArchiveNeverStarted,
+    [Parameter(ParameterSetName='NeverStarted')][switch]$VerifyArchivedNeverStarted,
+    [Parameter(ParameterSetName='NeverStarted')][switch]$CreateAfterArchive,
     [Parameter(Mandatory, ParameterSetName='Offline')][switch]$ValidateOffline
 )
 
@@ -19,7 +25,7 @@ function New-Run([string]$Repo) {
         Repo=$Repo; Module=$module; Root=$root; Data=(Join-Path $root data)
         Pg='C:\Program Files\PostgreSQL\18\bin'; Marker=[guid]::NewGuid().ToString()
         Db='jarvis_identity_acceptance'; Foreign='jarvis_wrong_acceptance'; Restore='jarvis_identity_restore_acceptance'
-        Passwords=@{}; Lifecycle='never-started'; Stage='authorization'; ServerPid=0
+        Passwords=@{}; Lifecycle='never-started'; Stage='authorization'; ServerPid=$null
         CpuSample=$null; PeakCpu=0.0
     }
 }
@@ -29,7 +35,7 @@ function Quote-Native([string]$Value) {
 }
 
 function Invoke-Native($Run, [string]$File, [string[]]$Arguments, [int]$Seconds,
-    [hashtable]$Variables=@{}, [string]$InputText, [switch]$NoCapture) {
+    [hashtable]$Variables=@{}, [string]$InputText, [switch]$NoCapture, [switch]$ResourceProgress) {
     if ($NoCapture -and $InputText) { throw 'native-input-requires-capture' }
     $info = New-Object Diagnostics.ProcessStartInfo
     $info.FileName = $File
@@ -56,6 +62,7 @@ function Invoke-Native($Run, [string]$File, [string[]]$Arguments, [int]$Seconds,
     $stdinHandle = $null
     $inputTask = $null
     $streams = @()
+    $progressOffset = 0
     try {
         if (!$process.Start()) { throw 'process-start-returned-false' }
         $started = $true
@@ -103,6 +110,9 @@ function Invoke-Native($Run, [string]$File, [string[]]$Arguments, [int]$Seconds,
                         throw $timeout
                     }
                     [void]$stream.Text.Append($stream.Buffer,0,$count)
+                    if ($ResourceProgress -and $stream -eq $streams[0]) {
+                        $progressOffset = Write-ResourceProgress $stream.Text $progressOffset
+                    }
                     $stream.Task = $stream.Reader.ReadAsync($stream.Buffer,0,$stream.Buffer.Length)
                 }
             }
@@ -223,36 +233,113 @@ function Assert-Owner($Run, [string]$Revision, [string]$Cleanup) {
     }
 }
 
-function Assert-Resources($Run) {
+function Write-ResourceProgress([Text.StringBuilder]$Output, [int]$Offset) {
+    $lines = $Output.ToString($Offset,$Output.Length - $Offset).Split("`n")
+    for ($index = 0; $index -lt $lines.Length - 1; $index++) {
+        $line = $lines[$index].TrimEnd("`r")
+        if ($line -cmatch '^RESOURCE elapsed_s=[0-9.,]+ available_mib=[0-9.,]+ pages_input_per_sec=[0-9.,]+ commit_pct=[0-9.,]+ consecutive=[0-2]/2$') {
+            Write-Host $line
+        }
+        $Offset += $lines[$index].Length + 1
+    }
+    $Offset
+}
+
+function Wait-ResourceSamples($Clock = [Diagnostics.Stopwatch]::StartNew()) {
     $counters = @('\Memory\Available MBytes','\Memory\Pages Input/sec','\Memory\% Committed Bytes In Use')
-    $samples = @(Get-Counter -Counter $counters -SampleInterval 5 -MaxSamples 2)
-    if ($samples.Count -ne 2) { throw 'resource-sample-unavailable' }
-    foreach ($sample in $samples) {
+    $previous = [datetime]::MinValue
+    $previousElapsed = $null
+    $consecutive = 0
+    $prefix = '\\' + [Environment]::MachineName
+    Get-Counter -Counter $counters -SampleInterval 5 -Continuous -ErrorAction Stop | ForEach-Object {
+        $sample = $_
+        $now = [datetime]::Now
+        $elapsed = $clock.ElapsedMilliseconds
+        if ($elapsed -ge 180000) { throw 'resource-gate-rejected' }
+        if ($sample.Timestamp -isnot [datetime] -or $sample.Timestamp -le $previous -or
+            $sample.Timestamp -gt $now -or ($now - $sample.Timestamp).TotalSeconds -gt 5 -or
+            ($null -ne $previousElapsed -and $elapsed - $previousElapsed -gt 10000) -or
+            @($sample.CounterSamples).Count -ne 3) { throw 'resource-sample-unavailable' }
+        $previous = $sample.Timestamp
+        $previousElapsed = $elapsed
         $values = @{}
         foreach ($counter in $sample.CounterSamples) {
-            if ($counter.Status -notin 0,1 -or [double]::IsNaN($counter.CookedValue) -or
+            if ($null -eq $counter.Status -or $counter.Status -notin 0,1 -or
+                $counter.CookedValue -isnot [double] -or [double]::IsNaN($counter.CookedValue) -or
                 [double]::IsInfinity($counter.CookedValue) -or $counter.CookedValue -lt 0) {
                 throw 'resource-sample-unavailable'
             }
-            $path = $counter.Path.ToLowerInvariant()
-            $index = $path.IndexOf('\memory\')
-            if ($index -lt 0) { throw 'resource-sample-unavailable' }
-            $values[$path.Substring($index)] = $counter.CookedValue
+            if (!$counter.Path.StartsWith($prefix + '\', [StringComparison]::OrdinalIgnoreCase)) {
+                throw 'resource-sample-unavailable'
+            }
+            $path = $counter.Path.Substring($prefix.Length)
+            if ($path -notin $counters -or $values.ContainsKey($path)) { throw 'resource-sample-unavailable' }
+            $values[$path] = $counter.CookedValue
         }
-        if ($values.Count -ne 3 -or !$values[$counters[2]]) {
+        if ($values[$counters[2]] -le 0 -or $values[$counters[2]] -gt 100) {
             throw 'resource-sample-unavailable'
         }
-        Write-Host ("RESOURCE available_mib={0:N0} pages_input_per_sec={1:N2} commit_pct={2:N2}" -f
-            $values[$counters[0]],$values[$counters[1]],$values[$counters[2]])
         if ($values[$counters[0]] -lt 640 -or $values[$counters[1]] -gt 50 -or $values[$counters[2]] -ge 85) {
-            throw 'resource-gate-rejected'
+            $consecutive = 0
+        } else { $consecutive++ }
+        [Console]::WriteLine([string]::Format([Globalization.CultureInfo]::InvariantCulture,
+            'RESOURCE elapsed_s={0:F1} available_mib={1:F0} pages_input_per_sec={2:F2} commit_pct={3:F2} consecutive={4}/2',
+            @(($elapsed / 1000),$values[$counters[0]],$values[$counters[1]],$values[$counters[2]],$consecutive)))
+        if ($consecutive -eq 2) {
+            [Console]::WriteLine("RESOURCE_SAMPLE_UTC_TICKS $($sample.Timestamp.ToUniversalTime().Ticks)")
+            throw 'resource-stabilized'
         }
     }
+    throw 'resource-sample-unavailable'
+}
+
+function Assert-Resources($Run) {
+    # The child keeps one PDH query open at the approved interval. The outer
+    # native deadline also covers a stalled provider, startup and child exit.
+    $body = ${function:Wait-ResourceSamples}.ToString()
+    $command = @"
+Set-StrictMode -Version 2
+`$ErrorActionPreference = 'Stop'
+`$ProgressPreference = 'SilentlyContinue'
+try {
+    & {
+$body
+    }
+} catch {
+    switch (`$_.Exception.Message) {
+        'resource-stabilized' { exit 0 }
+        'resource-gate-rejected' { exit 3 }
+        default { exit 2 }
+    }
+}
+"@
+    $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command))
+    Write-Host 'RESOURCE stabilization started interval_s=5 deadline_s=180'
+    $deadline = [Diagnostics.Stopwatch]::StartNew()
+    try {
+        $result = Invoke-Native $Run (Join-Path $PSHOME powershell.exe) @(
+            '-NoProfile','-NonInteractive','-EncodedCommand',$encoded) 180 @{
+                PSModulePath=(Join-Path $PSHOME Modules)
+            } -ResourceProgress
+    } catch {
+        if ($_.Exception.Message -eq 'native-process-timeout') {
+            throw 'resource-gate-rejected'
+        }
+        throw 'resource-sample-unavailable'
+    }
+    if ($result.Code -eq 3 -or $deadline.ElapsedMilliseconds -ge 180000) { throw 'resource-gate-rejected' }
+    if ($result.Code -ne 0 -or $result.Err) { throw 'resource-sample-unavailable' }
+    if ($result.Out -cnotmatch '(?m)^RESOURCE_SAMPLE_UTC_TICKS ([0-9]{18})\z') { throw 'resource-sample-unavailable' }
+    $age = [datetime]::UtcNow.Ticks - [long]$Matches[1]
+    if ($age -lt 0 -or $age -gt [TimeSpan]::FromSeconds(5).Ticks) { throw 'resource-sample-unavailable' }
     if ((New-Object IO.DriveInfo([IO.Path]::GetPathRoot($Run.Root))).AvailableFreeSpace -lt 2GB) { throw 'disk-gate-rejected' }
+    Write-Host 'PASS resource stabilization'
 }
 
 function Assert-Ports($Run) {
-    if (@(Get-NetTCPConnection -State Listen | Where-Object { $_.LocalPort -in 15432,15433 }).Count) {
+    if (@(Get-NetTCPConnection | Where-Object {
+        $_.LocalPort -in 15432,15433 -and $_.State -notin 'TimeWait','Closed','DeleteTCB'
+    }).Count) {
         throw 'proposed-port-occupied'
     }
     foreach ($family in @('ipv4','ipv6')) {
@@ -472,7 +559,12 @@ function Measure-Postmaster($Run, [string]$Phase) {
 
 function Start-Cluster($Run) {
     Assert-Resources $Run
-    Assert-Ports $Run
+    Assert-Private $Run.Root $Run.Sid -Protected
+    Assert-Private $Run.Data $Run.Sid
+    Assert-RunMarker $Run $Run.Marker
+    if ($Run.Lifecycle -eq 'never-started') { Assert-NeverStartedArtifacts $Run }
+    elseif ($Run.Lifecycle -ne 'stopped-verified') { throw 'startup-prerequisite-missing' }
+    Assert-Stopped $Run
     $Run.Lifecycle = 'startup-unverified'
     $clock = [Diagnostics.Stopwatch]::StartNew()
     # Windows pg_ctl passes standard handles to its background launch shell.
@@ -494,11 +586,26 @@ function Assert-Running($Run) {
 }
 
 function Assert-Stopped($Run) {
-    if ((Get-CimInstance Win32_Process -Filter "ProcessId=$($Run.ServerPid)" -OperationTimeoutSec 8) -or
+    if ($null -eq $Run.ServerPid -and $Run.Lifecycle -ne 'never-started') {
+        throw 'shutdown-process-identity-missing'
+    }
+    if (($null -ne $Run.ServerPid -and
+        (Get-CimInstance Win32_Process -Filter "ProcessId=$($Run.ServerPid)" -OperationTimeoutSec 8)) -or
         (Test-Path -LiteralPath (Join-Path $Run.Data postmaster.pid))) { throw 'shutdown-process-or-pid-file-remains' }
     Assert-Ports $Run
-    $control = Checked $Run 'verify clean cluster state' (Pg $Run pg_controldata) @($Run.Data) 10 @{ LC_ALL='C' }
-    if ($control -notmatch '(?m)^Database cluster state:\s+shut down\s*$') { throw 'shutdown-control-state-invalid' }
+    Write-Host 'CHECK verify clean cluster state'
+    $control = Invoke-Native $Run (Pg $Run pg_controldata) @($Run.Data) 10 @{ LC_ALL='C'; LANGUAGE='C' }
+    if ($control.Code -ne 0 -or $control.Err -or
+        $control.Out -notmatch '(?m)^Database cluster state:[ \t]+shut down[ \t\r]*$') {
+        throw 'shutdown-control-state-invalid'
+    }
+}
+
+function Assert-NeverStartedArtifacts($Run) {
+    foreach ($path in @((Join-Path $Run.Root server.log), (Join-Path $Run.Data postmaster.opts),
+        (Join-Path $Run.Root identity.dump))) {
+        if (Test-Path -LiteralPath $path) { throw 'never-started-contradictory-artifacts' }
+    }
 }
 
 function Assert-PrivateTree($Run) {
@@ -515,8 +622,10 @@ function Assert-PrivateTree($Run) {
 function Read-RetainedProcessEvidence {
     try {
         $services = @(Get-CimInstance Win32_Service -Filter "Name='postgresql-x64-18'" -OperationTimeoutSec 8)
-        $filter = "Name='postgres.exe' OR Name='pg_ctl.exe' OR Name='cmd.exe' OR Name='services.exe'"
-        $processes = @(Get-CimInstance Win32_Process -Filter $filter -OperationTimeoutSec 8)
+        $filter = "Name='postgres.exe' OR Name='pg_ctl.exe' OR Name='initdb.exe' OR Name='cmd.exe' OR Name='services.exe'"
+        $filter += " OR ((Name='powershell.exe' OR Name='pwsh.exe') AND CommandLine LIKE '%Invoke-IdentityPostgresAcceptance.ps1%')"
+        $processes = @(Get-CimInstance Win32_Process -Filter $filter -OperationTimeoutSec 8 |
+            Where-Object { $_.ProcessId -ne $PID })
         $candidates = @(foreach ($process in $processes) {
             if ($process.Name -eq 'services.exe') { continue }
             $owner = Invoke-CimMethod -InputObject $process -MethodName GetOwnerSid -OperationTimeoutSec 8
@@ -529,6 +638,9 @@ function Read-RetainedProcessEvidence {
 
 function Get-RetainedProcessSnapshot($Run) {
     $evidence = Read-RetainedProcessEvidence
+    if ($null -eq $Run.ServerPid -and !($evidence.Processes | Where-Object {
+        $_.Name -eq 'services.exe' -and $_.SessionId -eq 0
+    })) { throw 'retained-process-evidence-unavailable' }
     $byPid = @{}
     foreach ($process in $evidence.Processes) {
         if (!$process.ProcessId -or $process.CreationDate -isnot [datetime] -or
@@ -609,15 +721,9 @@ function Get-RetainedProcessSnapshot($Run) {
     ConvertTo-Json -Compress -InputObject @(@($records),@($owners),@($registered))
 }
 
-function Verify-RetainedRun($Run, [string]$Revision, [string]$ExactRoot, [guid]$Marker, [int]$PreviousPid) {
-    if ([IO.Path]::GetFullPath($ExactRoot) -cne $ExactRoot -or $Marker -eq [guid]::Empty) {
-        throw 'retained-path-or-marker-invalid'
-    }
-    Assert-Owner $Run $Revision $ExactRoot
-    Assert-PrivateTree $Run
-    Assert-Private $Run.Data $Run.Sid
+function Assert-RunMarker($Run, [string]$Marker) {
     Assert-Private (Join-Path $Run.Root run-id.txt) $Run.Sid -File
-    if ((Get-Content -LiteralPath (Join-Path $Run.Root run-id.txt) -Raw) -cne $Marker.ToString()) {
+    if ((Get-Content -LiteralPath (Join-Path $Run.Root run-id.txt) -Raw) -cne $Marker) {
         throw 'retained-marker-mismatch'
     }
     $configuration = Join-Path $Run.Data postgresql.conf
@@ -626,13 +732,63 @@ function Verify-RetainedRun($Run, [string]$Revision, [string]$ExactRoot, [guid]$
     if ($markers.Count -ne 1 -or $markers[0].Line -cne "jarvis.acceptance_id = '$Marker'") {
         throw 'retained-config-marker-mismatch'
     }
+}
 
+function Verify-RetainedRun($Run, [string]$Revision, [string]$ExactRoot, [guid]$Marker, $PreviousPid) {
+    if ([IO.Path]::GetFullPath($ExactRoot) -cne $ExactRoot -or $Marker -eq [guid]::Empty) {
+        throw 'retained-path-or-marker-invalid'
+    }
+    Assert-Owner $Run $Revision $ExactRoot
+    Assert-PrivateTree $Run
+    Assert-Private $Run.Data $Run.Sid
+    Assert-RunMarker $Run $Marker.ToString()
     # A candidate may still be starting without a PID file or listener.
-    $before = Get-RetainedProcessSnapshot $Run
+    if ($null -eq $PreviousPid) { Assert-NeverStartedArtifacts $Run }
     $Run.ServerPid = $PreviousPid
+    $before = Get-RetainedProcessSnapshot $Run
     Assert-Stopped $Run
     if ((Get-RetainedProcessSnapshot $Run) -cne $before) { throw 'retained-process-evidence-changed' }
+    if ($null -eq $PreviousPid) { Assert-NeverStartedArtifacts $Run }
     Write-Host "PASS retained root verified stopped run=$Marker"
+}
+
+function Move-RetainedDirectory($Source, $Destination) {
+    [IO.Directory]::Move($Source,$Destination)
+}
+
+function New-ProtectedDirectory($Path, $Security) {
+    [void][IO.Directory]::CreateDirectory($Path,$Security)
+}
+
+function Invoke-NeverStartedRecovery($Run, [string]$Revision, [string]$ExactRoot, [guid]$Marker, [string]$Action) {
+    if ($ExactRoot -cne $Run.Root -or $Marker -in @([guid]::Empty,
+        [guid]'3d98219f-8949-4504-b56e-6625ab60efad', [guid]'df702b55-1b03-4617-9759-1e21ccfd04d3')) {
+        throw 'never-started-root-or-marker-invalid'
+    }
+    $archive = "$ExactRoot-retained-$Marker"
+    if ($Action -in 'verify-archive','create') {
+        $Run.Root = $archive
+        $Run.Data = Join-Path $archive data
+        Verify-RetainedRun $Run $Revision $archive $Marker $null
+        if ($Action -eq 'verify-archive') { return }
+        $security = Get-Acl -LiteralPath $archive
+        if (Test-Path -LiteralPath $ExactRoot) { throw 'fresh-root-already-exists' }
+    } else {
+        if (Test-Path -LiteralPath $archive) { throw 'never-started-archive-collision' }
+        Verify-RetainedRun $Run $Revision $ExactRoot $Marker $null
+        if ($Action -eq 'verify') { return }
+        if ($Action -ne 'archive') { throw 'never-started-action-invalid' }
+        $security = Get-Acl -LiteralPath $ExactRoot
+        Move-RetainedDirectory $ExactRoot $archive
+        Write-Host "ARCHIVED initialized run=$Marker"
+        Assert-Private $archive $Run.Sid -Protected
+        if ((Get-Acl -LiteralPath $archive).Sddl -cne $security.Sddl) { throw 'archive-acl-changed' }
+    }
+    New-ProtectedDirectory $ExactRoot $security
+    Assert-Private $ExactRoot $Run.Sid -Protected
+    if ((Get-Acl -LiteralPath $ExactRoot).Sddl -cne $security.Sddl -or
+        (Get-ChildItem -LiteralPath $ExactRoot -Force)) { throw 'fresh-root-verification-failed' }
+    Write-Host "PASS fresh protected root prepared from run=$Marker"
 }
 
 function Stop-Cluster($Run) {
@@ -928,11 +1084,13 @@ function Invoke-Acceptance($Run, [string]$Revision, [bool]$Approved, [string]$Cl
         Guard $Run
         Assert-Ports $Run
         Assert-Resources $Run
+        Guard $Run
         Initialize-Tools $Run
         Test-OfflineDependencies $Run
         $Run.Stage = 'private-provisioning'
         Guard $Run
         Assert-Resources $Run
+        Guard $Run
         Initialize-Cluster $Run
         $Run.Stage = 'startup'
         Start-Cluster $Run
@@ -987,9 +1145,19 @@ if ($MyInvocation.InvocationName -ne '.') {
             exit 1
         }
     }
-    if ($PSCmdlet.ParameterSetName -eq 'Retained') {
+    if ($PSCmdlet.ParameterSetName -in 'Retained','NeverStarted') {
         try {
-            Verify-RetainedRun $run $ExpectedRevision $VerifyRetainedRoot $RetainedMarker $RetainedPid
+            if ($PSCmdlet.ParameterSetName -eq 'Retained') {
+                Verify-RetainedRun $run $ExpectedRevision $VerifyRetainedRoot $RetainedMarker $RetainedPid
+            } else {
+                if (([int]$ArchiveNeverStarted.IsPresent + [int]$VerifyArchivedNeverStarted.IsPresent +
+                    [int]$CreateAfterArchive.IsPresent) -gt 1) { throw 'never-started-action-invalid' }
+                $action = if ($ArchiveNeverStarted) { 'archive' }
+                    elseif ($VerifyArchivedNeverStarted) { 'verify-archive' }
+                    elseif ($CreateAfterArchive) { 'create' }
+                    else { 'verify' }
+                Invoke-NeverStartedRecovery $run $ExpectedRevision $VerifyNeverStartedRoot $RetainedMarker $action
+            }
             exit 0
         } catch {
             $reason = $_.Exception.Message
