@@ -11,10 +11,12 @@ export default async function Home() {
     const { fixtureConversations } = await import("@/lib/fixture-conversations");
     const { fixtureTasks, templates } = await import("@/lib/fixture-tasks");
     const { default: TaskDashboard } = await import("@/components/task-dashboard");
+    const { default: MemoryDashboard } = await import("@/components/memory-dashboard");
     // eslint-disable-next-line react-hooks/purity -- Intentional request-time clock on a force-dynamic server page.
     const now = Date.now();
     return <WorkspaceNavigation chat={<ChatWorkspace mode="fixture" seed={fixtureConversations} />}
-      tasks={<TaskDashboard seed={fixtureTasks(now)} templates={templates} initialTime={now} />} />;
+      tasks={<TaskDashboard seed={fixtureTasks(now)} templates={templates} initialTime={now} />}
+      memory={<MemoryDashboard />} />;
   }
   return <WorkspaceNavigation chat={mode === "backend" ? <AuthenticatedChat /> : <ChatWorkspace mode="disabled" />} />;
 }
