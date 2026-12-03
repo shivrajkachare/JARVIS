@@ -24,7 +24,7 @@ export default function ChatWorkspace({ mode, seed = [] }: { mode: Mode; seed?: 
   const messageEnd = useRef<HTMLDivElement>(null);
   const active = conversations.find((conversation) => conversation.id === activeId) ?? null;
 
-  useEffect(() => messageEnd.current?.scrollIntoView({ behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth", block: "end" }), [active?.messages.length, loading]);
+  useEffect(() => { void messageEnd.current?.scrollIntoView({ behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth", block: "end" }); }, [active?.messages.length, loading]);
 
   useEffect(() => {
     if (sidebarOpen) closeButton.current?.focus();

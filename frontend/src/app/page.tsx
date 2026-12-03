@@ -1,12 +1,20 @@
 import AuthenticatedChat from "@/components/authenticated-chat";
 import ChatWorkspace from "@/components/chat-workspace";
+import WorkspaceNavigation from "@/components/workspace-navigation";
 import { resolveMode } from "@/lib/assistant-api.mjs";
 
 export const dynamic = "force-dynamic";
 
 export default async function Home() {
   const mode = resolveMode(process.env.JARVIS_FRONTEND_MODE, process.env.NODE_ENV);
-  if (mode === "backend") return <AuthenticatedChat />;
-  const seed = mode === "fixture" ? (await import("@/lib/fixture-conversations")).fixtureConversations : undefined;
-  return <ChatWorkspace mode={mode} seed={seed} />;
+  if (mode === "fixture" && process.env.NODE_ENV !== "production") {
+    const { fixtureConversations } = await import("@/lib/fixture-conversations");
+    const { fixtureTasks, templates } = await import("@/lib/fixture-tasks");
+    const { default: TaskDashboard } = await import("@/components/task-dashboard");
+    // eslint-disable-next-line react-hooks/purity -- Intentional request-time clock on a force-dynamic server page.
+    const now = Date.now();
+    return <WorkspaceNavigation chat={<ChatWorkspace mode="fixture" seed={fixtureConversations} />}
+      tasks={<TaskDashboard seed={fixtureTasks(now)} templates={templates} initialTime={now} />} />;
+  }
+  return <WorkspaceNavigation chat={mode === "backend" ? <AuthenticatedChat /> : <ChatWorkspace mode="disabled" />} />;
 }

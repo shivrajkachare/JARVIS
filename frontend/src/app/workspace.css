@@ -1,0 +1,80 @@
+.web-workspace { --nav-height: 46px; }
+.workspace-nav {
+  display: flex;
+  position: sticky;
+  top: 0;
+  z-index: 6;
+  height: var(--nav-height);
+  align-items: stretch;
+  gap: 8px;
+  padding-inline: clamp(12px, 3vw, 38px);
+  border-bottom: 1px solid var(--line);
+  background: var(--panel);
+}
+.workspace-nav button {
+  padding: 0 14px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  cursor: pointer;
+}
+.workspace-nav button[aria-current] { color: var(--mint); border-bottom-color: var(--mint); }
+.web-workspace .workspace, .web-workspace .chat-panel { min-height: calc(100dvh - var(--nav-height)); }
+.web-workspace .sidebar, .web-workspace .sidebar-scrim { top: var(--nav-height); }
+.feature-page { width: min(880px, 100%); margin: auto; padding: clamp(20px, 5vw, 54px) clamp(16px, 3vw, 32px); }
+.feature-heading, .task-row, .task-filters { display: flex; align-items: center; gap: 12px; }
+.feature-heading { justify-content: space-between; }
+.feature-page h1 { margin: 0; font: 500 clamp(30px, 4vw, 42px)/1.15 var(--display); letter-spacing: -.04em; }
+.feature-page h2, .feature-page h3 { margin: 0; font-size: 15px; }
+.feature-intro, .decision-box p, .task-histories p { color: var(--muted); line-height: 1.6; }
+.feature-intro { max-width: 68ch; margin: 12px 0 24px; }
+.create-task, .task-list > li { border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
+.create-task summary { padding: 16px; color: var(--mint); font-weight: 600; cursor: pointer; }
+.create-task form { display: grid; grid-template-columns: 1fr 1fr; align-items: end; gap: 16px; padding: 4px 16px 18px; }
+.create-task label { display: grid; gap: 7px; min-width: 0; font-size: 13px; }
+.create-task input, .create-task select, .feature-page button {
+  min-height: 40px;
+  padding: 8px 12px;
+  border: 1px solid #35403e;
+  border-radius: 6px;
+  background: var(--panel-2);
+  color: var(--text);
+  font: inherit;
+}
+.create-task input, .create-task select { width: 100%; }
+.feature-page button { cursor: pointer; }
+.feature-page :focus-visible, .workspace-nav button:focus-visible { outline: 2px solid var(--mint); outline-offset: -2px; }
+.feature-page button:hover, .create-task summary:hover { background: #19241f; }
+.feature-page .task-primary, .task-filters button[aria-pressed=true] { color: var(--mint); border-color: #426955; background: var(--mint-soft); }
+.task-filters { margin: 24px 0 12px; flex-wrap: wrap; gap: 6px; }
+.task-filters span { margin-left: 4px; font-family: var(--mono); }
+.task-feedback:not(:empty), .task-error { padding-block: 8px; }
+.task-feedback { color: var(--mint); }
+.task-error { color: var(--danger); }
+.task-list { list-style: none; display: grid; gap: 10px; margin: 0; padding: 0; }
+.feature-page .task-row { width: 100%; padding: 16px; text-align: left; border: 0; border-radius: 10px; background: transparent; }
+.task-name { flex: 1; min-width: 0; overflow-wrap: anywhere; font-weight: 600; }
+.task-name small { display: block; margin-top: 5px; color: var(--muted); font-size: 12px; font-weight: 400; }
+.task-state { color: var(--muted); font: 12px var(--mono); text-transform: capitalize; }
+.task-state[data-state=PENDING] { color: var(--warm); }
+.task-state[data-state=APPROVED] { color: var(--mint); }
+.schedule-line { margin: 0; padding: 0 16px 14px; color: var(--muted); font-size: 13px; }
+.task-detail { padding: 16px; border-top: 1px solid var(--line); }
+.task-detail dl { display: grid; grid-template-columns: auto 1fr; gap: 8px 16px; margin: 0; font-size: 13px; }
+.task-detail dt { color: var(--muted); }
+.task-detail dd { margin: 0; overflow-wrap: anywhere; }
+.decision-box { min-width: 0; margin: 18px 0 0; padding: 10px 14px 14px; border: 1px solid var(--line); }
+.decision-box p { margin: 0 0 8px; font-size: 13px; }
+.decision-box button { margin: 3px 8px 3px 0; }
+.task-histories { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; margin-top: 20px; }
+.task-histories ol { margin: 10px 0 0; padding-left: 20px; }
+.task-histories li { padding: 3px; text-transform: capitalize; }
+.task-histories time { display: block; color: var(--muted); font-size: 12px; }
+@media (max-width: 560px) {
+  .create-task form, .task-histories, .task-detail dl { grid-template-columns: 1fr; }
+  .task-detail dl { gap: 4px; }
+  .task-detail dd { margin-bottom: 6px; }
+  .task-filters button { flex-grow: 1; }
+}
