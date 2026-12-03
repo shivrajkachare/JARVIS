@@ -1,6 +1,6 @@
 $ErrorActionPreference = 'Stop'
 
-if (-not ('Jarvis.WindowsCommandLine' -as [type])) {
+if (-not ('JarvisWindowsCommandLine' -as [type])) {
     Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;

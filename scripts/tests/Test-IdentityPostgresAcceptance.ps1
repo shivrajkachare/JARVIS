@@ -98,9 +98,52 @@ try {
     }
     function Get-CimInstance($Class, $Filter, $OperationTimeoutSec) {
         if ($Filter -eq 'ProcessId=15492' -and $case -eq 'pid') { return @{ Name='fixture' } }
-        if ($Filter -like 'Name=*' -and $case -eq 'process') {
-            return @{ Name='cmd.exe'; CommandLine='cmd.exe identity-postgres-acceptance\data' }
+    }
+    function New-ProcessFixture($Id, $Parent, $Name, $Age, $Session=0, $Command=$null, $Path=$null) {
+        [pscustomobject]@{ ProcessId=$Id; ParentProcessId=$Parent; Name=$Name; SessionId=$Session
+            CreationDate=([datetime]'2026-12-03').AddMilliseconds($Age); CommandLine=$Command; ExecutablePath=$Path }
+    }
+    function Read-RetainedProcessEvidence {
+        $script:processReads++
+        $manager = New-ProcessFixture 100 1 services.exe 1
+        $controller = New-ProcessFixture 200 100 pg_ctl.exe 2
+        $postmaster = New-ProcessFixture 300 200 postgres.exe 3
+        $children = @(400..408 | ForEach-Object { New-ProcessFixture $_ 300 postgres.exe 4 })
+        $processes = @($manager,$controller,$postmaster) + $children
+        $services = @([pscustomobject]@{
+            Name='postgresql-x64-18'; ProcessId=200; State='Running'; StartName='NT AUTHORITY\NetworkService'
+            ServiceType='Own Process'
+            PathName='"C:\Program Files\PostgreSQL\18\bin\pg_ctl.exe" runservice -N "postgresql-x64-18" -D "C:\Program Files\PostgreSQL\18\data" -w'
+        })
+        if ($case -eq 'pid-reuse') { $controller.CreationDate = $postmaster.CreationDate.AddSeconds(1) }
+        if ($case -eq 'ancestry') { $children[0].ParentProcessId = 999 }
+        if ($case -eq 'session') { $children[0].SessionId = 1 }
+        if ($case -eq 'service-config') { $services[0].PathName += ' -o override' }
+        if ($case -eq 'service-changed' -and $script:processReads -eq 2) { $services[0].ProcessId = 999 }
+        if ($case -eq 'changed' -and $script:processReads -eq 2) { $children[0].CreationDate = $children[0].CreationDate.AddSeconds(1) }
+        if ($case -eq 'appeared' -and $script:processReads -eq 2) { $processes += New-ProcessFixture 500 10 pg_ctl.exe 8 1 }
+        if ($case -eq 'disposable') { $processes += New-ProcessFixture 500 10 postgres.exe 8 1 ('postgres -D "' + $run.Data + '"') }
+        if ($case -eq 'launcher') { $processes += New-ProcessFixture 500 10 cmd.exe 8 1 'cmd.exe /C start /B postgres.exe -D data' }
+        if ($case -eq 'inaccessible-shell') { $processes += New-ProcessFixture 500 10 cmd.exe 8 1 }
+        if ($case -eq 'unknown') { $processes += New-ProcessFixture 500 10 postgres.exe 8 }
+        if ($case -eq 'shell') {
+            $cmd = Join-Path $env:SystemRoot 'System32\cmd.exe'
+            $processes += New-ProcessFixture 500 10 cmd.exe 8 1 ('"' + $cmd + '" /d') $cmd
         }
+        if ($case -eq 'empty-processes') { $processes = @(); $services = @() }
+        $candidates = @(foreach ($process in $processes) {
+            if ($process.Name -eq 'services.exe') { continue }
+            $code = 2
+            $sid = $null
+            if ($case -eq 'owner-failure' -and $process.ProcessId -eq 400) { $code = 8 }
+            if ($case -eq 'owner-conflict' -and $process.ProcessId -eq 400) { $code = 0; $sid = 'S-1-5-21-1003' }
+            if ($case -in 'disposable','shell','launcher' -and $process.ProcessId -eq 500) {
+                $code = 0
+                $sid = 'S-1-5-21-1003'
+            }
+            [pscustomobject]@{ Process=$process; OwnerCode=$code; Sid=$sid }
+        })
+        @{ Services=$services; Processes=$processes; Candidates=$candidates }
     }
     function Test-Path($LiteralPath) { $case -eq 'pid-file' }
     function Assert-Ports($Run) { if ($case -eq 'port') { throw 'proposed-port-occupied' } }
@@ -111,15 +154,22 @@ try {
         'Database cluster state: shut down'
     }
     $expected = @{
-        tree='private-path-invalid'; marker='retained-marker-mismatch'; process='retained-process-identity-unresolved'
+        tree='private-path-invalid'; marker='retained-marker-mismatch'
         pid='shutdown-process-or-pid-file-remains'; 'pid-file'='shutdown-process-or-pid-file-remains'
-        port='proposed-port-occupied'; dirty='shutdown-control-state-invalid'; stopped=''
+        port='proposed-port-occupied'; dirty='shutdown-control-state-invalid'
+        stopped=''; shell=''; 'empty-processes'=''; changed='retained-process-evidence-changed'
+    }
+    foreach ($name in @('disposable','launcher','inaccessible-shell','unknown','owner-failure','owner-conflict',
+        'pid-reuse','ancestry','session','service-config','service-changed','appeared')) {
+        $expected[$name] = 'retained-process-identity-unresolved'
     }
     foreach ($case in $expected.Keys) {
+        $script:processReads = 0
         $reason = ''
         try { Verify-RetainedRun $run ('a' * 40) $run.Root $marker 15492 } catch { $reason = $_.Exception.Message }
-        Assert-True ($reason -ceq $expected[$case]) "retained case $case"
+        Assert-True ($reason -ceq $expected[$case]) "retained case $case returned '$reason'"
     }
+    Write-Host "PASS $($expected.Count) retained recovery scenarios"
 }
 
 $fixture = New-Run $repo

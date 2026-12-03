@@ -438,6 +438,103 @@ function Assert-PrivateTree($Run) {
     }
 }
 
+function Read-RetainedProcessEvidence {
+    try {
+        $services = @(Get-CimInstance Win32_Service -Filter "Name='postgresql-x64-18'" -OperationTimeoutSec 8)
+        $filter = "Name='postgres.exe' OR Name='pg_ctl.exe' OR Name='cmd.exe' OR Name='services.exe'"
+        $processes = @(Get-CimInstance Win32_Process -Filter $filter -OperationTimeoutSec 8)
+        $candidates = @(foreach ($process in $processes) {
+            if ($process.Name -eq 'services.exe') { continue }
+            $owner = Invoke-CimMethod -InputObject $process -MethodName GetOwnerSid -OperationTimeoutSec 8
+            $sid = $owner.PSObject.Properties['Sid']
+            [pscustomobject]@{ Process=$process; OwnerCode=$owner.ReturnValue; Sid=if ($sid) { $sid.Value } }
+        })
+        @{ Services=$services; Processes=$processes; Candidates=$candidates }
+    } catch { throw 'retained-process-evidence-unavailable' }
+}
+
+function Get-RetainedProcessSnapshot($Run) {
+    $evidence = Read-RetainedProcessEvidence
+    $byPid = @{}
+    foreach ($process in $evidence.Processes) {
+        if (!$process.ProcessId -or $process.CreationDate -isnot [datetime] -or
+            $null -eq $process.SessionId -or $byPid.ContainsKey($process.ProcessId)) {
+            throw 'retained-process-identity-unresolved'
+        }
+        $byPid[$process.ProcessId] = $process
+    }
+
+    # This exemption is specific to the registered PostgreSQL installation and account.
+    # The private tree has no grants to NetworkService. CIM may deny its process token lookup.
+    $servicePids = @{}
+    $service = $null
+    if ($evidence.Services.Count -eq 1) {
+        $service = $evidence.Services[0]
+        $serviceData = Join-Path (Split-Path -Parent $Run.Pg) data
+        $expected = '"{0}" runservice -N "postgresql-x64-18" -D "{1}" -w' -f (Pg $Run pg_ctl),$serviceData
+        if ($service.Name -eq 'postgresql-x64-18' -and $service.State -eq 'Running' -and
+            $service.StartName -in 'NT AUTHORITY\NetworkService','NT AUTHORITY\Network Service' -and
+            $service.ServiceType -eq 'Own Process' -and $service.PathName -ieq $expected) {
+            $controller = $byPid[$service.ProcessId]
+            if ($controller -and $controller.Name -eq 'pg_ctl.exe' -and $controller.SessionId -eq 0) {
+                $manager = $byPid[$controller.ParentProcessId]
+                if ($manager -and $manager.Name -eq 'services.exe' -and $manager.SessionId -eq 0 -and
+                    $manager.CreationDate -lt $controller.CreationDate) {
+                    $servicePids[$controller.ProcessId] = $true
+                    $postmasters = @($evidence.Processes | Where-Object {
+                        $_.Name -eq 'postgres.exe' -and $_.ParentProcessId -eq $controller.ProcessId -and
+                        $_.SessionId -eq 0 -and $_.CreationDate -gt $controller.CreationDate
+                    })
+                    if ($postmasters.Count -eq 1) {
+                        $postmaster = $postmasters[0]
+                        $servicePids[$postmaster.ProcessId] = $true
+                        foreach ($child in $evidence.Processes) {
+                            if ($child.Name -eq 'postgres.exe' -and $child.ParentProcessId -eq $postmaster.ProcessId -and
+                                $child.SessionId -eq 0 -and $child.CreationDate -gt $postmaster.CreationDate) {
+                                $servicePids[$child.ProcessId] = $true
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    $cmd = Join-Path $env:SystemRoot 'System32\cmd.exe'
+    $interactiveCmd = '^\s*(?:"{0}"|{0}|cmd(?:\.exe)?)(?:\s+/d)?\s*$' -f [regex]::Escape($cmd)
+    foreach ($candidate in $evidence.Candidates) {
+        $process = $candidate.Process
+        if ($process.CommandLine -match 'identity-postgres-acceptance') { throw 'retained-process-identity-unresolved' }
+        if ($servicePids.ContainsKey($process.ProcessId) -and
+            (($candidate.OwnerCode -eq 0 -and $candidate.Sid -eq 'S-1-5-20') -or
+             ($candidate.OwnerCode -eq 2 -and !$candidate.Sid)) -and
+            (!$process.ExecutablePath -or $process.ExecutablePath -ieq (Join-Path $Run.Pg $process.Name))) {
+            continue
+        }
+        # Only an identified interactive cmd with no launch payload is exempt.
+        if ($process.Name -eq 'cmd.exe' -and $process.SessionId -gt 0 -and
+            $candidate.OwnerCode -eq 0 -and $candidate.Sid -match '^S-1-(\d+-)+\d+$' -and
+            $process.ExecutablePath -ieq $cmd -and $process.CommandLine -match $interactiveCmd) {
+            continue
+        }
+        throw 'retained-process-identity-unresolved'
+    }
+
+    # Compare every classification input across the stopped-state checks. Creation time
+    # distinguishes reused PIDs. Keep command lines in memory and out of diagnostics.
+    $records = foreach ($process in ($evidence.Processes | Sort-Object ProcessId)) {
+        @($process.ProcessId,$process.ParentProcessId,$process.Name,$process.CreationDate.Ticks,
+            $process.SessionId,$process.ExecutablePath,$process.CommandLine)
+    }
+    $owners = foreach ($candidate in ($evidence.Candidates | Sort-Object { $_.Process.ProcessId })) {
+        @($candidate.Process.ProcessId,$candidate.OwnerCode,$candidate.Sid)
+    }
+    $registered = foreach ($entry in $evidence.Services) {
+        @($entry.Name,$entry.ProcessId,$entry.State,$entry.StartName,$entry.ServiceType,$entry.PathName)
+    }
+    ConvertTo-Json -Compress -InputObject @(@($records),@($owners),@($registered))
+}
+
 function Verify-RetainedRun($Run, [string]$Revision, [string]$ExactRoot, [guid]$Marker, [int]$PreviousPid) {
     if ([IO.Path]::GetFullPath($ExactRoot) -cne $ExactRoot -or $Marker -eq [guid]::Empty) {
         throw 'retained-path-or-marker-invalid'
@@ -457,20 +554,10 @@ function Verify-RetainedRun($Run, [string]$Revision, [string]$ExactRoot, [guid]$
     }
 
     # A candidate may still be starting without a PID file or listener.
-    $filter = "Name='postgres.exe' OR Name='pg_ctl.exe' OR Name='cmd.exe'"
-    foreach ($candidate in Get-CimInstance Win32_Process -Filter $filter -OperationTimeoutSec 8) {
-        if (!$candidate.CommandLine -or $candidate.CommandLine -match 'identity-postgres-acceptance') {
-            throw 'retained-process-identity-unresolved'
-        }
-        if ($candidate.Name -in 'postgres.exe','pg_ctl.exe') {
-            $owner = Invoke-CimMethod -InputObject $candidate -MethodName GetOwnerSid -OperationTimeoutSec 8
-            if ($owner.ReturnValue -ne 0 -or !$owner.Sid -or $owner.Sid -eq $Run.Sid) {
-                throw 'retained-process-identity-unresolved'
-            }
-        }
-    }
+    $before = Get-RetainedProcessSnapshot $Run
     $Run.ServerPid = $PreviousPid
     Assert-Stopped $Run
+    if ((Get-RetainedProcessSnapshot $Run) -cne $before) { throw 'retained-process-evidence-changed' }
     Write-Host "PASS retained root verified stopped run=$Marker"
 }
 
