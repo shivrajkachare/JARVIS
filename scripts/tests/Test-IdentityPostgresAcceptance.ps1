@@ -42,6 +42,33 @@ try {
     throw 'unverified cleanup accepted'
 } catch { Assert-True ($_.Exception.Message -eq 'cleanup-prerequisite-missing') 'cleanup rejects before filesystem access' }
 
+$fixture = New-Run $repo
+$fixture.Java = 'mock-java'
+$fixture.MavenArgs = @('-o')
+function Checked($Run, $Label, $File, $Arguments, $Seconds, $Variables) { }
+function Invoke-Native($Run, $File, $Arguments, $Seconds, $Variables) {
+    Assert-True ($Arguments -contains 'flyway:info' -and
+        $Arguments -contains '-Dflyway.target=1' -and
+        $Arguments -contains "-Dflyway.locations=filesystem:$($Run.Module.Replace('\','/'))/src/main/resources/db/migration" -and
+        $Arguments -match '127\.0\.0\.1:15432/.*\?socketFactory=jarvis\.acceptance\.NoSocketFactory$') 'offline probe arguments'
+    $script:probeResult
+}
+$expectedRejection = 'The SocketFactory class provided jarvis.acceptance.NoSocketFactory could not be instantiated.'
+foreach ($case in @(
+    @{ Code=1; Out=$expectedRejection; Accept=$true },
+    @{ Code=1; Out='Unknown configuration property: flyway.example'; Accept=$false },
+    @{ Code=0; Out=$expectedRejection; Accept=$false },
+    @{ Code=2; Out=$expectedRejection; Accept=$false }
+)) {
+    $script:probeResult = @{ Code=$case.Code; Out=$case.Out; Err='' }
+    $accepted = $true
+    try { Test-OfflineDependencies $fixture } catch {
+        Assert-True ($_.Exception.Message -eq 'offline-flyway-preflight-failed') 'probe rejection classification'
+        $accepted = $false
+    }
+    Assert-True ($accepted -eq $case.Accept) 'strict Flyway rejection'
+}
+
 function Assert-Owner($Run, $Revision, $Cleanup) {
     if ($script:scenario -eq 'owner') { throw 'owner-checkout-or-revision-invalid' }
 }
@@ -94,4 +121,4 @@ foreach ($case in $cases) {
     Assert-True ($code -eq $case.Code -and ($script:calls -join ',') -ceq $case.Calls -and
         $run.Lifecycle -ceq $case.Lifecycle -and !$run.Passwords.Count) "scenario $($case.Name)"
 }
-Write-Host "PASS $($cases.Count) orchestration scenarios plus native process, SCRAM, path and cleanup checks"
+Write-Host "PASS $($cases.Count) orchestration scenarios plus Flyway rejection, native process, SCRAM, path and cleanup checks"

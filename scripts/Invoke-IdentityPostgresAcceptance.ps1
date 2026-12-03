@@ -1,5 +1,10 @@
-[CmdletBinding()]
-param([string]$ExpectedRevision, [switch]$ApproveLive, [string]$CleanupRoot)
+[CmdletBinding(DefaultParameterSetName='Live')]
+param(
+    [Parameter(ParameterSetName='Live')][string]$ExpectedRevision,
+    [Parameter(ParameterSetName='Live')][switch]$ApproveLive,
+    [Parameter(ParameterSetName='Live')][string]$CleanupRoot,
+    [Parameter(Mandatory, ParameterSetName='Offline')][switch]$ValidateOffline
+)
 
 Set-StrictMode -Version 2
 $ErrorActionPreference = 'Stop'
@@ -193,9 +198,14 @@ function Initialize-Tools($Run) {
     }
     $Run.OpenSsl = Join-Path (Split-Path (Split-Path $Run.Git)) 'usr\bin\openssl.exe'
     if ((Checked $Run 'OpenSSL version' $Run.OpenSsl @('version') 10) -notmatch '^OpenSSL 3\.') { throw 'openssl-version-mismatch' }
+    Initialize-Maven $Run
+}
+
+function Initialize-Maven($Run, [string]$ProfileDirectory = [Environment]::GetFolderPath('UserProfile')) {
     $Run.Java = Join-Path $env:JAVA_HOME 'bin\java.exe'
     if ((Checked $Run 'Java version' $Run.Java @('--version') 10) -notmatch '^openjdk 21(?:[.\s]|$)') { throw 'java-version-mismatch' }
-    $m2 = Join-Path ([Environment]::GetFolderPath('UserProfile')) '.m2'
+    if (!$ProfileDirectory) { throw 'maven-profile-directory-unavailable' }
+    $m2 = Join-Path $ProfileDirectory '.m2'
     $url = 'https://repo.maven.apache.org/maven2/org/apache/maven/apache-maven/3.10.2/apache-maven-3.10.2-bin.zip'
     if (!(Select-String -LiteralPath (Join-Path $Run.Repo 'backend\.mvn\wrapper\maven-wrapper.properties') -Pattern "^distributionUrl=$([regex]::Escape($url))$" -Quiet)) {
         throw 'wrapper-pin-mismatch'
@@ -224,17 +234,28 @@ function Maven($Run, [string]$Label, [string[]]$Arguments, [int]$Seconds, [hasht
     Checked $Run $Label $Run.Java ($Run.MavenArgs + $Arguments) $Seconds $Variables | Out-Null
 }
 
-function Test-OfflineDependencies($Run) {
-    Maven $Run 'offline harness compilation and Surefire' @('-DforkCount=0','-Dtest=IdentityDomainTest','test') 60
+function Migration-Arguments($Run) {
+    $location = (Join-Path $Run.Module 'src\main\resources\db\migration').Replace('\','/')
+    @('-Pidentity-migration-tooling','-Dflyway.target=1','-Dflyway.initSql=SET ROLE identity_accept_owner',
+        '-Dflyway.failOnMissingLocations=true',"-Dflyway.locations=filesystem:$location")
+}
+
+function Test-OfflineDependencies($Run, [switch]$FullSuite) {
+    $arguments = @('-DforkCount=0')
+    if (!$FullSuite) { $arguments += '-Dtest=IdentityDomainTest' }
+    Checked $Run 'offline Identity Surefire' $Run.Java ($Run.MavenArgs + $arguments + 'test') 60 |
+        Select-String '^\[INFO\] Tests run:' | Select-Object -Last 1 | ForEach-Object { Write-Host $_.Line }
     Maven $Run 'offline Flyway dependencies' @('-Pidentity-migration-tooling','-DincludeArtifactIds=flyway-maven-plugin',
         'org.apache.maven.plugins:maven-dependency-plugin:3.11.0:resolve-plugins') 60
-    $probe = Invoke-Native $Run $Run.Java ($Run.MavenArgs + @('-Pidentity-migration-tooling',
+    Write-Host 'CHECK offline Flyway info'
+    $probe = Invoke-Native $Run $Run.Java ($Run.MavenArgs + (Migration-Arguments $Run) + @(
         '-Dflyway.url=jdbc:postgresql://127.0.0.1:15432/jarvis_identity_acceptance?socketFactory=jarvis.acceptance.NoSocketFactory',
         '-Dflyway.user=identity_accept_migrate','flyway:info')) 60
     # The deliberately nonexistent pgJDBC socket factory must fail before opening a socket.
     if ($probe.Code -ne 1 -or ($probe.Out + $probe.Err) -notmatch 'The SocketFactory class provided jarvis\.acceptance\.NoSocketFactory could not be instantiated') {
         throw 'offline-flyway-preflight-failed'
     }
+    Write-Host 'PASS Flyway info reached the expected pgJDBC socket-factory rejection (exit 1)'
 }
 
 function Random-Bytes([int]$Count) {
@@ -472,15 +493,13 @@ function Invoke-Migration($Run) {
         throw 'migration-role-mismatch'
     }
     $ca = [Uri]::EscapeDataString((Join-Path $Run.Root ca.crt).Replace('\','/'))
-    $location = (Join-Path $Run.Module 'src\main\resources\db\migration').Replace('\','/')
     $variables = @{
         FLYWAY_URL="jdbc:postgresql://127.0.0.1:15432/$($Run.Db)?sslmode=verify-full&sslrootcert=$ca&sslcert=&gssEncMode=disable&requireAuth=scram-sha-256&channelBinding=require&connectTimeout=3&socketTimeout=30"
         FLYWAY_USER='identity_accept_migrate'; FLYWAY_PASSWORD=$Run.Passwords.migrate
     }
     try {
         foreach ($goal in @('migrate','validate','info')) {
-            Maven $Run "Flyway $goal V1" @('-Pidentity-migration-tooling','-Dflyway.target=1',
-                '-Dflyway.initSql=SET ROLE identity_accept_owner',"-Dflyway.locations=filesystem:$location","flyway:$goal") 60 $variables
+            Maven $Run "Flyway $goal V1" ((Migration-Arguments $Run) + "flyway:$goal") 60 $variables
         }
     } finally { $variables.Clear() }
     $history = Sql $Run $Run.Db boot @'
@@ -679,5 +698,17 @@ function Invoke-Acceptance($Run, [string]$Revision, [bool]$Approved, [string]$Cl
 
 if ($MyInvocation.InvocationName -ne '.') {
     $run = New-Run (Split-Path -Parent $PSScriptRoot)
+    if ($ValidateOffline) {
+        try {
+            Assert-Resources $run
+            Initialize-Maven $run $env:USERPROFILE
+            Test-OfflineDependencies $run -FullSuite
+            Write-Host 'PASS offline Identity PostgreSQL tooling validation lifecycle=never-started'
+            exit 0
+        } catch {
+            Write-Host "FAIL offline Identity PostgreSQL tooling validation: $($_.Exception.Message)"
+            exit 1
+        }
+    }
     exit (Invoke-Acceptance $run $ExpectedRevision $ApproveLive.IsPresent $CleanupRoot)
 }

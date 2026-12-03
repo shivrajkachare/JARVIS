@@ -79,7 +79,8 @@
         <profile>
             <id>identity-migration-tooling</id>
             <properties>
-                <flyway.jackson.version>3.1.9</flyway.jackson.version>
+                <!-- Flyway consumes Maven properties prefixed with flyway. as configuration. -->
+                <jarvis.identity.migration.jackson.version>3.1.9</jarvis.identity.migration.jackson.version>
             </properties>
             <build>
                 <plugins>
@@ -107,17 +108,17 @@
                             <dependency>
                                 <groupId>tools.jackson.dataformat</groupId>
                                 <artifactId>jackson-dataformat-toml</artifactId>
-                                <version>${flyway.jackson.version}</version>
+                                <version>${jarvis.identity.migration.jackson.version}</version>
                             </dependency>
                             <dependency>
                                 <groupId>tools.jackson.core</groupId>
                                 <artifactId>jackson-core</artifactId>
-                                <version>${flyway.jackson.version}</version>
+                                <version>${jarvis.identity.migration.jackson.version}</version>
                             </dependency>
                             <dependency>
                                 <groupId>tools.jackson.core</groupId>
                                 <artifactId>jackson-databind</artifactId>
-                                <version>${flyway.jackson.version}</version>
+                                <version>${jarvis.identity.migration.jackson.version}</version>
                             </dependency>
                         </dependencies>
                     </plugin>

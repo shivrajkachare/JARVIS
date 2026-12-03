@@ -23,25 +23,23 @@ The retained `recovery.dpapi` bundle contains generated credentials encrypted fo
 
 ### Publish or transfer the reviewed runner
 
-Use owner PowerShell in `D:\JARVIS` with an empty Git index. Stage the five source/fixture paths and the Identity acceptance guide explicitly. Stage only the new Identity owner-run checkpoint hunks in the two mixed documentation files. Review the staged diff before committing. This keeps the pending Task/Desktop implementation and its documentation out of the runner commit.
+Use owner PowerShell in `D:\JARVIS` with an empty Git index. The runner baseline is already committed at `79acfb2414ff136cddea3dbe658d7fd2070601cc`. Stage only the Flyway correction files below and review the staged diff. The Task/Desktop and Kafka changes and their mixed documentation stay in the working tree.
 
 ```powershell
 Set-Location -LiteralPath 'D:\JARVIS'
 git diff --cached --quiet
 if ($LASTEXITCODE -ne 0) { throw 'Review the existing index before staging.' }
-git add -- scripts/Invoke-IdentityPostgresAcceptance.ps1 scripts/tests/Test-IdentityPostgresAcceptance.ps1 scripts/tests/identity-postgres-maven-settings.xml scripts/tests/identity-postgres-snapshot.sql backend/identity-security/src/test/java/com/jarvis/identity/domain/IdentityPostgresIT.java docs/identity-postgres-acceptance.md
-if ($LASTEXITCODE -ne 0) { throw 'Cannot stage Identity acceptance files.' }
-git add -p -- AGENTS.md docs/implementation-acceptance-roadmap.md
-if ($LASTEXITCODE -ne 0) { throw 'Cannot stage Identity checkpoint hunks.' }
+git add -- backend/identity-security/pom.xml scripts/Invoke-IdentityPostgresAcceptance.ps1 scripts/tests/Test-IdentityPostgresAcceptance.ps1 scripts/tests/test_foundation_contracts.py docs/identity-postgres-acceptance.md
+if ($LASTEXITCODE -ne 0) { throw 'Cannot stage the Flyway correction.' }
 git diff --cached --check
 if ($LASTEXITCODE -ne 0) { throw 'Fix the staged diff before committing.' }
-git diff --cached
+git --no-pager diff --cached
 ```
 
 After explicit commit approval and staged review, transfer the commit locally as shown below. This requires an independently clean private checkout. GitHub publication is optional for the local transfer and requires separate approval.
 
 ```powershell
-git commit -m "Add owner-run Identity PostgreSQL V1 acceptance"
+git commit -m "Keep Identity migration dependency versions outside Flyway configuration"
 if ($LASTEXITCODE -ne 0) { throw 'Commit failed.' }
 $reviewedRevision = (git rev-parse HEAD).Trim()
 if ($LASTEXITCODE -ne 0 -or $reviewedRevision -notmatch '^[0-9a-f]{40}$') { throw 'Cannot read the reviewed revision.' }
@@ -52,13 +50,27 @@ git fetch 'D:\JARVIS' $reviewedRevision
 if ($LASTEXITCODE -ne 0 -or (git rev-parse FETCH_HEAD).Trim() -cne $reviewedRevision) { throw 'Transfer verification failed.' }
 git switch --detach $reviewedRevision
 if ($LASTEXITCODE -ne 0 -or (git rev-parse HEAD).Trim() -cne $reviewedRevision) { throw 'Private HEAD verification failed.' }
+if (git status --porcelain) { throw 'Transferred checkout has pending changes.' }
+if ($LASTEXITCODE -ne 0) { throw 'Cannot verify the transferred checkout.' }
 ```
 
 ### Offline validation
 
+From the transferred private checkout in ordinary owner PowerShell, use the populated cache for the offline-only runner entry point. The command is noninteractive and takes fresh resource samples.
+
+```powershell
+powershell.exe -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File .\scripts\Invoke-IdentityPostgresAcceptance.ps1 -ValidateOffline
+```
+
+Expect the offline Identity test summary, dependency resolution, and `PASS Flyway info reached the expected pgJDBC socket-factory rejection (exit 1)`. The runner itself must exit 0 and report `lifecycle=never-started`. The probe uses the same profile, V1 target, owner-role initialization and migration path as live acceptance. pgJDBC must identify the deliberately nonexistent socket factory before opening a connection. This mode performs no PostgreSQL lifecycle operation or SQL. The live entry point still requires its separate approval and all existing gates.
+
+At the owner-side baseline, Maven Central preparation, the eight-test Identity smoke, and Flyway plugin dependency resolution succeeded. Flyway `info` then rejected the profile's custom `flyway.jackson.version` property before reaching pgJDBC. The correction renames it to `jarvis.identity.migration.jackson.version` and retains Flyway 12.11.0, pgJDBC 42.7.15 and the Jackson 3.1.9 security overrides. The foundation suite guards project POM and profile properties against new `flyway.*` declarations. The inherited Spring Boot Flyway version remains aligned with its managed plugin and module.
+
+The corrected checkout passed seven foundation checks and the PowerShell runner simulations, including four cases for the exact Flyway rejection. Sandbox paging exceeded the 50 pages input/s gate on the corrected Maven attempts. The actual Flyway goal, effective POM generation and offline Identity Maven suite still need an eligible run. Reuse the populated owner cache for the command above.
+
 The existing Python 3.12 POC virtual environment ran `infrastructure/kafka-poc/python-client/.venv/Scripts/python.exe -B scripts/tests/test_foundation_contracts.py`. All six foundation checks passed, exit 0.
 
-Windows PowerShell 5.1 ran the test file through `Parser.ParseFile(...).GetScriptBlock()` in the existing shell. Eleven orchestration scenarios passed with exit 0, including approval and dependency rejection, startup and ownership failure, uncertain writes, and unverified shutdown. The fixture also checked native exit and timeout handling, SCRAM formatting, path and connection derivation for both checkouts, and cleanup refusal. Java 21 `javac -J-Xmx96m --release 21` compiled the extended fixture with the cached dependencies, exit 0. Offline Maven `-o -B -ntp -C -Pidentity-migration-tooling flyway:info` exited 1 while resolving the Spring Boot parent from the sandbox cache. The private checkout cache remains to be checked by the owner. Live PostgreSQL acceptance is pending.
+Windows PowerShell 5.1 ran the test file through `Parser.ParseFile(...).GetScriptBlock()` in the existing shell. Eleven orchestration scenarios passed with exit 0, including approval and dependency rejection, startup and ownership failure, uncertain writes, and unverified shutdown. The fixture also checked native exit and timeout handling, SCRAM formatting, path and connection derivation for both checkouts, and cleanup refusal. Java 21 `javac -J-Xmx96m --release 21` compiled the extended fixture with the cached dependencies, exit 0. In that earlier sandbox run, Maven `-o -B -ntp -C -Pidentity-migration-tooling flyway:info` exited 1 while resolving the Spring Boot parent. Live PostgreSQL acceptance is pending.
 
 ## Historical manual procedure and acceptance criteria
 

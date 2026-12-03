@@ -38,6 +38,21 @@ def python_source(service, file):
 
 
 class FoundationContracts(unittest.TestCase):
+    def test_maven_properties_reserve_flyway_namespace(self):
+        poms = [ROOT / "infrastructure/kafka-poc/java-client/pom.xml"]
+        poms.extend(path for path in (ROOT / "backend").rglob("pom.xml")
+                    if "target" not in path.relative_to(ROOT).parts)
+        for path in poms:
+            with self.subTest(pom=path.relative_to(ROOT)):
+                pom = ET.parse(path).getroot()
+                for scope in [pom, *pom.findall("{*}profiles/{*}profile")]:
+                    properties = scope.findall("{*}properties/*")
+                    self.assertFalse(
+                        [prop.tag.split("}")[-1] for prop in properties
+                         if prop.tag.split("}")[-1].startswith("flyway.")],
+                        "Use plugin configuration for Flyway and a jarvis.* name for project properties.",
+                    )
+
     def test_identities_and_ports(self):
         ports = read("docs/service-ports.md")
         for name, (_, port) in JAVA.items():
