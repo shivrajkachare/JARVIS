@@ -1,7 +1,7 @@
 import logging
 from contextlib import asynccontextmanager
 from http import HTTPStatus
-from uuid import uuid4
+from time import monotonic_ns
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
@@ -9,6 +9,7 @@ from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException
 
 from .diagnostics import event
+from .http_observations import HttpObservations, ingress_ids
 from .settings import SERVICE, VERSION
 
 
@@ -43,9 +44,13 @@ def create_app() -> FastAPI:
         openapi_url=None, docs_url=None, redoc_url=None, redirect_slashes=False,
     )
 
+    observations = HttpObservations(SERVICE, VERSION)
+    app.state.http_observations = observations
+
     @app.middleware("http")
     async def response_policy(request: Request, call_next):
-        request.state.request_id = str(uuid4())
+        started = monotonic_ns()
+        request.state.request_id, request.state.correlation_id = ingress_ids()
         try:
             response = await call_next(request)
         except Exception:
@@ -56,6 +61,9 @@ def create_app() -> FastAPI:
             response = problem(request, 500, "INTERNAL_ERROR", "Request failed")
         response.headers["X-Request-Id"] = request.state.request_id
         response.headers["Cache-Control"] = "no-store"
+        response.headers["X-Correlation-Id"] = request.state.correlation_id
+        observations.complete(request.url.path, response.status_code, started,
+                              request.state.request_id, request.state.correlation_id)
         return response
 
     @app.exception_handler(HTTPException)

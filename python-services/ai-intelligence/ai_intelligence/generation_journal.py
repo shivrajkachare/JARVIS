@@ -102,9 +102,9 @@ class PostgresJournal:
                 return False
             cursor = await connection.execute("""
                 UPDATE ai_intelligence.generation_execution
-                SET dispatched_at = COALESCE(dispatched_at, statement_timestamp())
+                SET dispatched_at = statement_timestamp()
                 WHERE subject_id = %s AND conversation_id = %s AND message_id = %s AND claim_id = %s
-                  AND completed_at IS NULL AND held_at IS NULL
+                  AND dispatched_at IS NULL AND completed_at IS NULL AND held_at IS NULL
                   AND created_at > clock_timestamp() - interval '30 seconds'
                   AND clock_timestamp() < to_timestamp(%s)
                 """, (UUID(grant.subject), UUID(grant.resource), UUID(message), UUID(claim), grant.expires))
@@ -169,6 +169,14 @@ class PostgresJournal:
         await connection.execute("""
             DELETE FROM ai_intelligence.generation_execution WHERE conversation_id = %s
             """, (key,))
+
+    async def quarantine_deletion(self, partition: int, offset: int, reason: str) -> None:
+        async with self._connect() as connection, connection.transaction():
+            await connection.execute("""
+                INSERT INTO ai_intelligence.conversation_deletion_quarantine
+                    (broker_partition, broker_offset, reason)
+                VALUES (%s, %s, %s) ON CONFLICT DO NOTHING
+                """, (partition, offset, reason))
 
     async def abandon(self, execution_id: str, operator_id: str, evidence_id: str) -> bool:
         """Operator-only reconciliation using a separate connection role. It never releases a claim for retry."""

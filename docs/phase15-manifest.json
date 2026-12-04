@@ -1,0 +1,826 @@
+{
+  "schemaVersion": 1,
+  "base": "554c0c78eb84935d35b18dfd4d8e28feb4d548de",
+  "checkpoint": {
+    "date": "2026-12-04",
+    "sourceSha256": "70a8845f66e8031d49f55e1b01036bab08188afd5dc51bae546f8b094b4b4882",
+    "scope": "Final working-source digest excluding the two evidence files. Earlier passing receipts are carried forward only for unaffected components.",
+    "result": "PARTIAL",
+    "next": "Resume REST-FIXTURE after stable host resource samples, or PG-02 on the approved isolated Task database."
+  },
+  "environment": "Temporary Windows 11 host; mixed working tree",
+  "unit": "One unique acceptance scenario or named regression suite per ID. Nested tests and reruns do not increment the denominator.",
+  "scenarios": [
+    {
+      "id": "OBS-PROBE",
+      "area": "A/O",
+      "criterion": "Allowlisted diagnostics, status, response bounds, redaction and latency",
+      "status": "PASS",
+      "cwd": ".",
+      "command": ".\\python-services\\ai-intelligence\\.venv\\Scripts\\python.exe -B -m unittest discover -s scripts/tests -p test_jarvis_observability.py",
+      "exitCode": 0,
+      "observation": "Ran 6 tests"
+    },
+    {
+      "id": "OFF-01",
+      "area": "B/R",
+      "criterion": "All foundation source and contract checks",
+      "status": "PASS",
+      "cwd": ".",
+      "command": ".\\python-services\\ai-intelligence\\.venv\\Scripts\\python.exe -B scripts/tests/test_foundation_contracts.py",
+      "exitCode": 0,
+      "observation": "7 passed on corrected checks; initial exit 1 across 5 service subcases"
+    },
+    {
+      "id": "SEC-CONTRACT",
+      "area": "D/E",
+      "criterion": "Delegation binding, expiry, replay and required audit using synthetic claims",
+      "status": "PASS",
+      "cwd": ".",
+      "command": ".\\python-services\\ai-intelligence\\.venv\\Scripts\\python.exe -B scripts/tests/test_delegation_contracts.py",
+      "exitCode": 0,
+      "observation": "Ran 4 tests"
+    },
+    {
+      "id": "DB-COMPARE",
+      "area": "C",
+      "criterion": "V1 retained metadata normalization and rejection fixtures",
+      "status": "PASS",
+      "cwd": ".",
+      "command": "powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File scripts/tests/Test-RetainedIdentityMetadata.ps1",
+      "exitCode": 0,
+      "observation": "PASS complete V1 pairs, identical restore, targeted owner evidence, 14 rejected restores, 4 independent differences and 3 invalid sources"
+    },
+    {
+      "id": "DB-PROCESS",
+      "area": "B/C",
+      "criterion": "Isolated PostgreSQL process identity argument fixtures",
+      "status": "PASS",
+      "cwd": ".",
+      "command": "powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File scripts/tests/Test-IdentityPostgresProcessIdentity.ps1",
+      "exitCode": 0,
+      "observation": "PostgreSQL process identity cases passed: 1 valid, 5 rejected."
+    },
+    {
+      "id": "DB-RUNNER",
+      "area": "C/P",
+      "criterion": "V1 runner orchestration including simulated failure and preservation",
+      "status": "PASS",
+      "cwd": ".",
+      "command": "powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File scripts/tests/Test-IdentityPostgresAcceptance.ps1",
+      "exitCode": 0,
+      "observation": "PASS 17 orchestration scenarios"
+    },
+    {
+      "id": "ENV-SIM",
+      "area": "B",
+      "criterion": "Infrastructure lifecycle simulations",
+      "status": "PASS",
+      "cwd": ".",
+      "command": "powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File scripts/tests/test-infrastructure.ps1",
+      "exitCode": 0,
+      "observation": "Infrastructure simulation checks passed."
+    },
+    {
+      "id": "WEB-TEST",
+      "area": "L/M/R",
+      "criterion": "Web workspace state, BFF, CSRF, Jobs, Naukri, Voice, Desktop and parser suites",
+      "status": "PASS",
+      "cwd": "frontend",
+      "command": "npm.cmd test",
+      "exitCode": 0,
+      "observation": "Prior full web suite passed 45 tests. Post-fixture-change focused node --test frontend/tests/voice-turn-preview.test.mjs passed 4/4."
+    },
+    {
+      "id": "MOB-TEST",
+      "area": "N/R",
+      "criterion": "Mobile navigation and state reducers",
+      "status": "PASS",
+      "cwd": "mobile",
+      "command": "npm.cmd test",
+      "exitCode": 0,
+      "observation": "ℹ tests 11"
+    },
+    {
+      "id": "WEB-TSC",
+      "area": "A/M",
+      "criterion": "Web TypeScript",
+      "status": "PASS",
+      "cwd": "frontend",
+      "command": "npm.cmd run typecheck",
+      "exitCode": 0,
+      "observation": "> tsc --noEmit"
+    },
+    {
+      "id": "WEB-LINT",
+      "area": "A/M",
+      "criterion": "Web lint",
+      "status": "PASS",
+      "cwd": "frontend",
+      "command": "npm.cmd run lint",
+      "exitCode": 0,
+      "observation": "> eslint ."
+    },
+    {
+      "id": "MOB-TSC",
+      "area": "N",
+      "criterion": "Expo app TypeScript",
+      "status": "PASS",
+      "cwd": "mobile",
+      "command": "npm.cmd run typecheck",
+      "exitCode": 0,
+      "observation": "> tsc --noEmit"
+    },
+    {
+      "id": "AI-TEST",
+      "area": "D/G/H/L",
+      "criterion": "AI default suite including generation, consent, journal, matching, context and deletion",
+      "status": "PASS",
+      "cwd": "python-services/ai-intelligence",
+      "command": "$env:PYTEST_DISABLE_PLUGIN_AUTOLOAD='1'; .\\.venv\\Scripts\\python.exe -B -m pytest -q -p no:cacheprovider",
+      "exitCode": 0,
+      "observation": "Recovered from previous execution: 149 passed, 54 subtests after correlation fix."
+    },
+    {
+      "id": "VOICE-TEST",
+      "area": "J/O",
+      "criterion": "Voice default suite including formats, failure, observations and model adapters",
+      "status": "PASS",
+      "cwd": "python-services/voice-processing",
+      "command": "$env:PYTEST_DISABLE_PLUGIN_AUTOLOAD='1'; .\\.venv\\Scripts\\python.exe -B -m pytest -q -p no:cacheprovider",
+      "exitCode": 0,
+      "observation": "49 passed, 42 subtests after PCM handoff fix. Receipt 8189428df1c8095cba38c4b54b9d740fbc3ceb619ffbfc7aa3ed843fe32d790a."
+    },
+    {
+      "id": "DESK-TEST",
+      "area": "K/P",
+      "criterion": "Desktop default suite including allowlisted plans, journal, duplicate and uncertain delivery",
+      "status": "PASS",
+      "cwd": "python-services/desktop-automation",
+      "command": "$env:PYTEST_DISABLE_PLUGIN_AUTOLOAD='1'; .\\.venv\\Scripts\\python.exe -B -m pytest -q -p no:cacheprovider",
+      "exitCode": 0,
+      "observation": "79 passed, 128 subtests passed"
+    },
+    {
+      "id": "ID-JAVA",
+      "area": "D/R",
+      "criterion": "Identity default suite including login, OAuth, credentials, revocation, audit, health and session contracts",
+      "status": "PASS",
+      "cwd": ".",
+      "command": "$env:MAVEN_USER_HOME=\"$env:USERPROFILE/.m2\"; $env:MAVEN_OPTS='-Xms32m -Xmx160m -XX:+UseSerialGC'; .\\backend\\mvnw.cmd -s scripts/tests/identity-postgres-maven-settings.xml -B -ntp -o '-Dmaven.repo.local=D:/JARVIS/backend/assistant-conversation/target/maven-repository' '-DargLine=-Xms32m -Xmx192m -XX:+UseSerialGC' '-Dsurefire.timeout=90' -f backend/identity-security/pom.xml test",
+      "exitCode": 0,
+      "observation": "Tests run: 64, Failures: 0, Errors: 0, Skipped: 0"
+    },
+    {
+      "id": "AS-JAVA",
+      "area": "E/F/H/R",
+      "criterion": "Assistant default suite including committed turn, caller validation, outbox and replay",
+      "status": "PASS",
+      "cwd": ".",
+      "command": "$env:MAVEN_USER_HOME=\"$env:USERPROFILE/.m2\"; $env:MAVEN_OPTS='-Xms32m -Xmx160m -XX:+UseSerialGC'; .\\backend\\mvnw.cmd -s scripts/tests/identity-postgres-maven-settings.xml -B -ntp -o '-Dmaven.repo.local=D:/JARVIS/backend/assistant-conversation/target/maven-repository' '-DargLine=-Xms32m -Xmx192m -XX:+UseSerialGC' '-Dsurefire.timeout=90' -f backend/assistant-conversation/pom.xml test",
+      "exitCode": 0,
+      "observation": "Tests run: 43, Failures: 0, Errors: 0, Skipped: 0"
+    },
+    {
+      "id": "TASK-JAVA",
+      "area": "I/K/L/R",
+      "criterion": "Task default suite including claims, workflow scheduling, audit, matching and profile preparation",
+      "status": "PASS",
+      "cwd": ".",
+      "command": "$env:MAVEN_USER_HOME=\"$env:USERPROFILE/.m2\"\n$env:MAVEN_OPTS='-Xms32m -Xmx160m -XX:+UseSerialGC'\n.\\backend\\mvnw.cmd -B -ntp -o '-Dmaven.repo.local=D:/JARVIS/backend/identity-security/target/acceptance-validation-cache' '-Dmaven.repo.local.tail=D:/JARVIS/backend/assistant-conversation/target/maven-repository' '-DargLine=-Xms32m -Xmx192m -XX:+UseSerialGC' '-Dsurefire.timeout=90' -f backend/task-automation/pom.xml package",
+      "exitCode": 0,
+      "observation": "Resume: focused Naukri domain/JDBC 6 passed, then 54 full Task tests, zero failures/errors/skips. Packaged JAR includes both classes and byte-identical V5. PostgreSQL 18.7 ECPG accepted both V5 CREATE statements offline. Live database behavior pending under PG-02/E2E-06."
+    },
+    {
+      "id": "REST-01",
+      "area": "D/E/P",
+      "criterion": "Invoke the approved Java policy and task routes over actual HTTP. Verify actor, scopes, owning service decision, validated correlation and fresh per-hop request IDs",
+      "status": "BLOCKED",
+      "requires": [
+        "APP",
+        "TRUST",
+        "PG"
+      ],
+      "procedure": "docs/foundation-integration-tests.md"
+    },
+    {
+      "id": "REST-02",
+      "area": "D/E/P",
+      "criterion": "Exercise permitted Java-to-Python generation/transcription fixtures and outbound Python-to-Java claim calls. Verify contract shape, caller restrictions and peer-bound delegation. Use inert adapters",
+      "status": "BLOCKED",
+      "requires": [
+        "APP",
+        "TRUST",
+        "PG"
+      ],
+      "procedure": "docs/foundation-integration-tests.md"
+    },
+    {
+      "id": "REST-03",
+      "area": "D/E/P",
+      "criterion": "Attempt expected, wrong and untrusted certificate identities in both applicable TLS directions. Deny wrong SAN, untrusted chain, expiry, forged forwarded identity and cross-service token replay",
+      "status": "BLOCKED",
+      "requires": [
+        "APP",
+        "TRUST"
+      ],
+      "procedure": "docs/foundation-integration-tests.md"
+    },
+    {
+      "id": "REST-04",
+      "area": "D/E/P",
+      "criterion": "Present valid tokens plus wrong issuer, audience, expiry and stale session cases. Reject invalid tokens and deny a revoked grant even with an otherwise valid JWT",
+      "status": "BLOCKED",
+      "requires": [
+        "APP",
+        "TRUST",
+        "PG"
+      ],
+      "procedure": "docs/foundation-integration-tests.md"
+    },
+    {
+      "id": "REST-05",
+      "area": "D/E/P",
+      "criterion": "Request another synthetic user's record and make an out-of-scope request. Require safe denial and no protected data or mutation",
+      "status": "BLOCKED",
+      "requires": [
+        "APP",
+        "TRUST",
+        "PG"
+      ],
+      "procedure": "docs/foundation-integration-tests.md"
+    },
+    {
+      "id": "REST-06",
+      "area": "D/E/P",
+      "criterion": "Hold a dependency beyond the deadline and inject safe transient versus terminal failures. Verify bounded retries, cancellation and stable sanitized responses",
+      "status": "BLOCKED",
+      "requires": [
+        "APP",
+        "TRUST"
+      ],
+      "procedure": "docs/foundation-integration-tests.md"
+    },
+    {
+      "id": "REST-07",
+      "area": "D/E/P",
+      "criterion": "Reuse a key with the same and changed request fingerprints, race duplicates and lose the first response. Expect one durable outcome and a conflict for changed input",
+      "status": "BLOCKED",
+      "requires": [
+        "APP",
+        "TRUST",
+        "PG"
+      ],
+      "procedure": "docs/foundation-integration-tests.md"
+    },
+    {
+      "id": "KAF-01",
+      "area": "F/P",
+      "criterion": "Run authenticated Java-to-Python conversation/dispatch and Python-to-Java result events. Check schema, key, ownership, ACL acceptance and durable processing",
+      "status": "BLOCKED",
+      "requires": [
+        "APP",
+        "TRUST",
+        "KAFKA",
+        "PG"
+      ],
+      "procedure": "docs/foundation-integration-tests.md"
+    },
+    {
+      "id": "KAF-02",
+      "area": "F/P",
+      "criterion": "Try permitted and unpermitted principals, topics and consumer groups. Verify broker rejects beyond granted read, write and group scopes",
+      "status": "BLOCKED",
+      "requires": [
+        "TRUST",
+        "KAFKA"
+      ],
+      "procedure": "docs/foundation-integration-tests.md"
+    },
+    {
+      "id": "KAF-03",
+      "area": "F/P",
+      "criterion": "Redeliver a stored event and lose broker acknowledgement near publication. Preserve original event ID across retry and apply the downstream durable transition once",
+      "status": "BLOCKED",
+      "requires": [
+        "APP",
+        "TRUST",
+        "KAFKA",
+        "PG"
+      ],
+      "procedure": "docs/foundation-integration-tests.md"
+    },
+    {
+      "id": "KAF-04",
+      "area": "F/P",
+      "criterion": "Crash a test consumer around durable handoff and offset commit, then rebalance. Advance only after durable handling. Redelivery leaves correct state",
+      "status": "BLOCKED",
+      "requires": [
+        "APP",
+        "TRUST",
+        "KAFKA",
+        "PG"
+      ],
+      "procedure": "docs/foundation-integration-tests.md"
+    },
+    {
+      "id": "KAF-05",
+      "area": "F/P",
+      "criterion": "Interrupt and restore only the authorized broker. Verify bounded retries, durable outbox recovery, lag and reconciliation with no duplicate effects",
+      "status": "BLOCKED",
+      "requires": [
+        "APP",
+        "TRUST",
+        "KAFKA",
+        "PG",
+        "LIFE"
+      ],
+      "procedure": "docs/foundation-integration-tests.md"
+    },
+    {
+      "id": "KAF-06",
+      "area": "F/P",
+      "criterion": "Deliver invalid or incompatible records. Check bounded quarantine and approved replay, access control, offset handling and no revival of invalid or uncertain work",
+      "status": "BLOCKED",
+      "requires": [
+        "APP",
+        "TRUST",
+        "KAFKA",
+        "PG"
+      ],
+      "procedure": "docs/foundation-integration-tests.md"
+    },
+    {
+      "id": "PG-01",
+      "area": "C",
+      "criterion": "Verify owned database connections with approved TLS and service credentials. Reject wrong TLS identity or cross-database credentials",
+      "status": "BLOCKED",
+      "requires": [
+        "APP",
+        "TRUST",
+        "PG"
+      ],
+      "procedure": "docs/foundation-integration-tests.md"
+    },
+    {
+      "id": "PG-02",
+      "area": "C",
+      "criterion": "Apply Flyway and the reviewed Python migration tool to their own clean schemas. Runtime roles cannot migrate or access another service's tables. Validate upgrade from synthetic prior state",
+      "status": "BLOCKED",
+      "requires": [
+        "APP",
+        "TRUST",
+        "PG"
+      ],
+      "procedure": "docs/foundation-integration-tests.md",
+      "observation": "Task V5 offline grammar and JAR contents checked. Prepared scripts/tests/task-profile-history-constraints.sql for the authorized private Task runtime role. Live migrations, grants and constraint checks pending."
+    },
+    {
+      "id": "PG-03",
+      "area": "C",
+      "criterion": "Interrupt the transaction before commit, then repeat successfully. Verify rollback and atomic persistence of applicable outbox, idempotency, dedupe and owning state",
+      "status": "BLOCKED",
+      "requires": [
+        "APP",
+        "TRUST",
+        "PG"
+      ],
+      "procedure": "docs/foundation-integration-tests.md"
+    },
+    {
+      "id": "PG-04",
+      "area": "C",
+      "criterion": "Back up and restore into a separate target. Check history, ownership, audit, idempotency, deletion barriers and any retained offset/replay assumptions before service resume",
+      "status": "BLOCKED",
+      "requires": [
+        "APP",
+        "TRUST",
+        "PG"
+      ],
+      "procedure": "docs/foundation-integration-tests.md"
+    },
+    {
+      "id": "PG-05",
+      "area": "C",
+      "criterion": "If vector retrieval is selected, verify extension compatibility and least-privilege use, migration, index/resource behavior and restore on the target",
+      "status": "BLOCKED",
+      "requires": [
+        "APP",
+        "TRUST",
+        "PG",
+        "TARGET"
+      ],
+      "procedure": "docs/foundation-integration-tests.md"
+    },
+    {
+      "id": "SAFE-01",
+      "area": "D/H/I/K/P",
+      "criterion": "Submit an approval and change its covered parameters or revision. Keep original immutable and reject claims against mismatched revisions",
+      "status": "BLOCKED",
+      "requires": [
+        "APP",
+        "TRUST",
+        "PG"
+      ],
+      "procedure": "docs/foundation-integration-tests.md"
+    },
+    {
+      "id": "SAFE-02",
+      "area": "D/H/I/K/P",
+      "criterion": "Race concurrent synthetic claims, expiry and revocation. Allow at most one eligible claim, reject expired or already revoked claims and require current final begin authorization",
+      "status": "BLOCKED",
+      "requires": [
+        "APP",
+        "TRUST",
+        "PG"
+      ],
+      "procedure": "docs/foundation-integration-tests.md"
+    },
+    {
+      "id": "SAFE-03",
+      "area": "D/H/I/K/P",
+      "criterion": "Deliver the same dispatch repeatedly and simulate a journal failure or crash at the effect boundary. An inert adapter records at most one eligible begin. Block ambiguous replacement attempts",
+      "status": "BLOCKED",
+      "requires": [
+        "APP",
+        "TRUST",
+        "KAFKA",
+        "PG"
+      ],
+      "procedure": "docs/foundation-integration-tests.md"
+    },
+    {
+      "id": "SAFE-04",
+      "area": "D/H/I/K/P",
+      "criterion": "Fail required audit persistence before approval or effect. No sensitive effect starts. Fail audit recording after an inert simulated effect and verify retained journal evidence and reconciliation",
+      "status": "BLOCKED",
+      "requires": [
+        "APP",
+        "TRUST",
+        "PG"
+      ],
+      "procedure": "docs/foundation-integration-tests.md"
+    },
+    {
+      "id": "SAFE-05",
+      "area": "D/H/I/K/P",
+      "criterion": "Apply memory updates, scope invalidation and conversation deletion. Replay older events after restart and restore. Preserve durable deletion barriers and reject stale candidates",
+      "status": "BLOCKED",
+      "requires": [
+        "APP",
+        "TRUST",
+        "KAFKA",
+        "PG"
+      ],
+      "procedure": "docs/foundation-integration-tests.md"
+    },
+    {
+      "id": "SAFE-06",
+      "area": "D/H/I/K/P",
+      "criterion": "Revoke source access or consent after retrieval but before response or provider disclosure. Assistant rechecks current revision and scope and withholds stale data",
+      "status": "BLOCKED",
+      "requires": [
+        "APP",
+        "TRUST",
+        "PG"
+      ],
+      "procedure": "docs/foundation-integration-tests.md"
+    },
+    {
+      "id": "LIFE-01",
+      "area": "B",
+      "criterion": "Prove controlled startup, exact process ownership, duplicate-start idempotence, graceful shutdown and listener cleanup. Record startup, idle and workload resources",
+      "status": "BLOCKED",
+      "requires": [
+        "LIFE"
+      ],
+      "procedure": "docs/foundation-integration-tests.md"
+    },
+    {
+      "id": "LIFE-02",
+      "area": "B",
+      "criterion": "Simulate a permitted interruption and perform controlled recovery on the dedicated instances. Verify owned records, protocol readiness and persistence of a pre-existing disposable record",
+      "status": "BLOCKED",
+      "requires": [
+        "LIFE"
+      ],
+      "procedure": "docs/foundation-integration-tests.md"
+    },
+    {
+      "id": "RUN-01",
+      "area": "B/R",
+      "criterion": "Verify each approved workflow closure separately against reviewed resource and latency limits, healthy recovery and safe shutdown. Require no unaccounted listeners or sustained paging",
+      "status": "BLOCKED",
+      "requires": [
+        "TARGET",
+        "LIFE",
+        "APP",
+        "TRUST",
+        "PG and KAFKA where required"
+      ],
+      "procedure": "docs/foundation-integration-tests.md"
+    },
+    {
+      "id": "OBS-IMPORT",
+      "area": "A/O",
+      "criterion": "Import the real Windows snapshot, preserve unknowns and listener semantics",
+      "status": "PASS",
+      "observation": "Measured import exit 0. 1964 MiB available, 72% commit, 12 pages/s, 11% CPU, 82247 MiB free; 10 port observations."
+    },
+    {
+      "id": "OBS-BROWSER",
+      "area": "A/M/O",
+      "criterion": "Real browser import, invalid input, clear, navigation, viewport and browser-state reset",
+      "status": "PASS",
+      "exitCode": 0,
+      "observation": "Prior execution: production 503, seven sections, real snapshot, invalid input, reset, navigation and narrow layout.",
+      "command": "node scripts/test-phase15-browser.mjs"
+    },
+    {
+      "id": "OBS-SERVICE",
+      "area": "O",
+      "criterion": "Request rates, latency, validated multi-hop correlation and redaction across authenticated HTTP and Kafka; consumer lag and outbox age",
+      "status": "BLOCKED",
+      "observation": "Requires protected service assembly, consumer group and outbox store. Health-only counters cover a subset."
+    },
+    {
+      "id": "ENV-PG",
+      "area": "B/O",
+      "criterion": "PostgreSQL local protocol readiness",
+      "status": "PASS",
+      "observation": "status-infrastructure.ps1 exit 0, PostgreSQL Ready; SCM Running, identity Unknown, non-loopback binding."
+    },
+    {
+      "id": "ENV-KAF",
+      "area": "B/O",
+      "criterion": "Kafka KRaft protocol readiness and three application topics",
+      "status": "BLOCKED",
+      "observation": "Repository status reports stopped; authenticated app broker, namespace and ACLs unprovisioned."
+    },
+    {
+      "id": "ENV-TOOLS",
+      "area": "B",
+      "criterion": "Inventory host, Java/Python/Node/npm/Git, wrappers/caches, dependencies and service profiles",
+      "status": "PASS",
+      "exitCode": 0,
+      "observation": "Prior environment inventory: 23 pass, 4 warnings, 5 optional, 8 skipped, no mandatory failures. Java 21, six Python 3.12.10 environments/pip checks, Node/npm/Git, offline Maven package, web and Android builds verified.",
+      "command": "powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File scripts/verify-environment.ps1"
+    },
+    {
+      "id": "DB-RETAIN",
+      "area": "C",
+      "criterion": "Owner-only retained live metadata verification and verified stop",
+      "status": "MANUAL_ACCEPTANCE_REQUIRED",
+      "observation": "Three reviewed SHA-256 values matched; private owner must run targeted retained procedure."
+    },
+    {
+      "id": "DB-V1",
+      "area": "C",
+      "criterion": "Full revision-bound V1 role, migration, locking, JDBC, backup, restart and restore acceptance",
+      "status": "BLOCKED",
+      "observation": "Separate owner-approved fresh fixture and revision after retained evidence review."
+    },
+    {
+      "id": "REST-FIXTURE",
+      "area": "E",
+      "criterion": "Java-to-Python native loopback mTLS generation matrix using controlled journal and provider",
+      "status": "BLOCKED",
+      "observation": "Python native TLS passed, 12.75s fixture with cleanup. Three Java pytest attempts stopped at startup (1528 MiB against 1536, then 143 and 76 pages/s against 50). Two later outer preflights exited 3 at 1242 and 441 pages/s before pytest. Resume on sustained eligible host conditions.",
+      "exitCode": 1,
+      "cwd": "python-services/ai-intelligence",
+      "command": "$env:PYTEST_DISABLE_PLUGIN_AUTOLOAD='1'; .\\.venv\\Scripts\\python.exe -B -m pytest -q -s --tb=short --show-capture=no -p no:cacheprovider tests/java_https_acceptance.py"
+    },
+    {
+      "id": "GROQ-LIVE",
+      "area": "G",
+      "criterion": "Bounded actual Groq request using approved synthetic input",
+      "status": "MANUAL_ACCEPTANCE_REQUIRED",
+      "observation": "Key entry on owner terminal. Previous 996 ms response is historical."
+    },
+    {
+      "id": "VOICE-TTS",
+      "area": "J",
+      "criterion": "Real local CPU Piper synthesis of fixed synthetic text with canonical output",
+      "status": "PASS",
+      "exitCode": 0,
+      "observation": "Prior execution: actual local CPU model synthesized 3.888 s, 124460 WAV bytes. Load 2668 ms, synthesis 2519 ms.",
+      "command": ".\\.venv\\piper-poc\\Scripts\\python.exe -B -m voice_processing.synthesis",
+      "cwd": "python-services/voice-processing"
+    },
+    {
+      "id": "VOICE-STT",
+      "area": "J",
+      "criterion": "Real local CPU Whisper recognition of known synthetic speech",
+      "status": "PASS",
+      "exitCode": 0,
+      "observation": "Real Tiny INT8 CPU on canonical 4.566 s synthetic English speech. Correctly recognized the greeting, Jarvis and voice response, with wording errors. Load 840 ms, inference 560 ms. Available 1605/1607 MiB, 0 pages/s.",
+      "command": ".\\.venv\\whisper-poc\\Scripts\\python.exe -B -m voice_processing.transcription ../../frontend/public/jarvis-voice-fixture.wav --language en --show-text",
+      "cwd": "python-services/voice-processing"
+    },
+    {
+      "id": "MEM-VECTOR",
+      "area": "H",
+      "criterion": "Consent-bound durable embeddings, semantic search, owner-isolated updates and filtered retrieval",
+      "status": "BLOCKED",
+      "observation": "Requires model decision and PG-05 plus AI store and disclosure policy."
+    },
+    {
+      "id": "DESK-EFFECT",
+      "area": "K",
+      "criterion": "Run an approved restricted application launch, disposable file action and screen capture; verify revocation, result and reconciliation",
+      "status": "BLOCKED",
+      "observation": "Requires approved OS effect scope, per-action worker and current Java authority. No effect permission supplied."
+    },
+    {
+      "id": "JOB-PLATFORM",
+      "area": "L",
+      "criterion": "Confirm permitted LinkedIn and Naukri integrations, profile changes, submissions, messages and invitations",
+      "status": "MANUAL_ACCEPTANCE_REQUIRED",
+      "observation": "LinkedIn User Agreement section 8.2 restricts unauthorized automated access and messaging. No approved integration, Naukri platform permission or per-action owner approval established."
+    },
+    {
+      "id": "WEB-BUILD",
+      "area": "A/M",
+      "criterion": "Production build includes Settings dashboard",
+      "status": "PASS",
+      "exitCode": 0,
+      "observation": "Prior Next production build completed with one worker. After the public WAV correction the same production build served an HTTP 200 containing all 146164 updated bytes with the expected PCM digest. No Next application source changed afterward.",
+      "command": "npm.cmd run build"
+    },
+    {
+      "id": "MOB-COMPAT",
+      "area": "N",
+      "criterion": "Assess dependency compatibility against installed Expo SDK's bundled versions",
+      "status": "PASS",
+      "exitCode": 0,
+      "observation": "Installed SDK offline compatibility assessment reported up-to-date with an offline reliability warning. Native insets remain open.",
+      "command": "$env:EXPO_OFFLINE='1'; $env:EXPO_NO_TELEMETRY='1'; $env:CI='1'; .\\node_modules\\.bin\\expo.cmd install --check",
+      "cwd": "mobile"
+    },
+    {
+      "id": "MOB-BUNDLE",
+      "area": "N",
+      "criterion": "Export Android production JS and native asset bundle with installed Metro/Hermes",
+      "status": "PASS",
+      "exitCode": 0,
+      "observation": "Prior execution: one Hermes Android bundle (596 modules) and metadata exported.",
+      "command": "$env:EXPO_OFFLINE='1'; $env:EXPO_NO_TELEMETRY='1'; $env:CI='1'; .\\node_modules\\.bin\\expo.cmd export --platform android --max-workers 1 --output-dir dist/phase15",
+      "cwd": "mobile"
+    },
+    {
+      "id": "MOB-INSETS",
+      "area": "N",
+      "criterion": "Use a compatible safe-area implementation and verify layout across orientation and system bars",
+      "status": "MANUAL_ACCEPTANCE_REQUIRED",
+      "observation": "SDK 58 declares ~5.11.1; install approval and physical display needed."
+    },
+    {
+      "id": "MOB-DEVICE",
+      "area": "N",
+      "criterion": "Physical-device seven-section navigation, accessibility, keyboard, supported native features, resource use and session expiry",
+      "status": "MANUAL_ACCEPTANCE_REQUIRED",
+      "observation": "Requires owner-controlled compatible Android device."
+    },
+    {
+      "id": "HOST-TARGET",
+      "area": "B/R",
+      "criterion": "Permanent Windows 10 host servicing, compatibility, isolated and combined resources/restart",
+      "status": "MANUAL_ACCEPTANCE_REQUIRED",
+      "observation": "Target host unavailable in this session."
+    },
+    {
+      "id": "OBS-PROCESS",
+      "area": "A/B",
+      "criterion": "Smoke fresh Java artifacts and Python processes, real HTTP health, denied requests, IDs and clean shutdown",
+      "status": "PASS",
+      "observation": "25 HTTP cases across five actual services, exclusive loopback PID ownership and closed listeners, five exit 0. Identity PID 23040, Assistant 21532, Task 17464, AI 11680, Voice 22352. Desktop prior normal self-check exited 0.",
+      "exitCode": 0,
+      "command": "foreach ($service in 'identity-security','assistant-conversation','task-automation','ai-intelligence','voice-processing') { .\\python-services\\ai-intelligence\\.venv\\Scripts\\python.exe -B scripts/phase15_health.py $service; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE } }",
+      "cwd": "."
+    },
+    {
+      "id": "N8N",
+      "area": "B/I",
+      "criterion": "Future optional n8n integration decision",
+      "status": "DEFERRED",
+      "observation": "Roadmap item; no approved runtime or workflow."
+    },
+    {
+      "id": "OLLAMA",
+      "area": "G",
+      "criterion": "Optional Ollama feasibility",
+      "status": "DEFERRED",
+      "observation": "Explicitly disabled, no model or hardware acceptance requested."
+    },
+    {
+      "id": "E2E-01",
+      "area": "Q",
+      "criterion": "Authentication, Chat, real AI generation and persisted conversation",
+      "status": "BLOCKED",
+      "requires": [
+        "REST-04",
+        "PG-02",
+        "GROQ-LIVE"
+      ]
+    },
+    {
+      "id": "E2E-02",
+      "area": "Q",
+      "criterion": "Conversation, memory extraction, retrieval and subsequent turn",
+      "status": "BLOCKED",
+      "requires": [
+        "PG-02",
+        "SAFE-05",
+        "SAFE-06"
+      ]
+    },
+    {
+      "id": "E2E-03",
+      "area": "Q",
+      "criterion": "Task, approval, Kafka dispatch, authorized effect, result and durable audit",
+      "status": "BLOCKED",
+      "requires": [
+        "KAF-01",
+        "SAFE-02",
+        "DESK-EFFECT"
+      ]
+    },
+    {
+      "id": "E2E-04",
+      "area": "Q",
+      "criterion": "Voice input, Whisper, AI and Piper reply",
+      "status": "BLOCKED",
+      "requires": [
+        "VOICE-STT",
+        "VOICE-TTS",
+        "REST-02",
+        "GROQ-LIVE"
+      ]
+    },
+    {
+      "id": "E2E-05",
+      "area": "Q",
+      "criterion": "Manual job intake, role and skill matching, truthful drafts, approval and durable tracking",
+      "status": "BLOCKED",
+      "requires": [
+        "PG-02",
+        "REST-01"
+      ]
+    },
+    {
+      "id": "E2E-06",
+      "area": "Q",
+      "criterion": "Daily schedule, profile evidence and overlap deduplication, proposal, review and durable manual completion after restart",
+      "status": "BLOCKED",
+      "requires": [
+        "PG-02",
+        "REST-01"
+      ],
+      "observation": "Focused Java/JDBC and V5 grammar/package checks passed offline. Live scheduler, private evidence, current authority, migrated Task role, transactional audit and restart evidence outstanding."
+    },
+    {
+      "id": "E2E-07",
+      "area": "Q",
+      "criterion": "All seven web sections with authenticated backend operations and session expiry",
+      "status": "BLOCKED",
+      "requires": [
+        "REST-03",
+        "REST-04",
+        "PG-02"
+      ]
+    },
+    {
+      "id": "E2E-08",
+      "area": "Q",
+      "criterion": "Android authenticated backend operations and lifecycle",
+      "status": "BLOCKED",
+      "requires": [
+        "MOB-DEVICE",
+        "REST-03",
+        "REST-04"
+      ]
+    },
+    {
+      "id": "E2E-09",
+      "area": "Q",
+      "criterion": "Conversation deletion event to durable AI memory removal with stale replay rejected",
+      "status": "BLOCKED",
+      "requires": [
+        "KAF-03",
+        "PG-03",
+        "SAFE-05"
+      ]
+    },
+    {
+      "id": "E2E-10",
+      "area": "Q",
+      "criterion": "Restart application services and recover durable state before continued authorized operation",
+      "status": "BLOCKED",
+      "requires": [
+        "LIFE-02",
+        "PG-04",
+        "KAF-04"
+      ]
+    }
+  ]
+}

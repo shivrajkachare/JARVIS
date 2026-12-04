@@ -1112,9 +1112,48 @@ function Invoke-Jdbc($Run, [switch]$Outage) {
     } finally { $variables.Clear() }
 }
 
+function ConvertTo-V1ConstraintSnapshot([string]$SnapshotText, [switch]$Restored, [switch]$RequireRestoredCasts) {
+    $begin = [regex]::Matches($SnapshotText, '(?m)^BEGIN_V1_CONSTRAINT_ROWS\r?\n')
+    $end = [regex]::Matches($SnapshotText, '(?m)^END_V1_CONSTRAINT_ROWS(?=\r?$)')
+    if ($begin.Count -ne 1 -or $end.Count -ne 1 -or $end[0].Index -le $begin[0].Index) {
+        throw 'constraint-projection-invalid'
+    }
+    $start = $begin[0].Index + $begin[0].Length
+    $block = $SnapshotText.Substring($start, $end[0].Index - $start)
+    $lines = [regex]::Split($block, '(\r?\n)')
+    $checks = @(
+        @{ Table='account'; Column='account_status'; Values=@('PENDING','ACTIVE','DISABLED') }
+        @{ Table='security_audit'; Column='action'; Values=@('ACCOUNT_PROVISIONED','ACCOUNT_ACTIVATED','ACCOUNT_DISABLED','ROLE_ASSIGNED') }
+        @{ Table='security_audit'; Column='actor_kind'; Values=@('OPERATOR','ACCOUNT') }
+    )
+    foreach ($check in $checks) {
+        $column = $check.Column
+        $key = '"{0}"|"{0}_{1}_check"|' -f $check.Table, $column
+        $elements = @($check.Values | ForEach-Object { "'$_'::character varying" })
+        $arrayCast = '(ARRAY[' + ($elements -join ', ') + '])::text[]'
+        $elementCasts = 'ARRAY[' + (($elements | ForEach-Object { "($_)::text" }) -join ', ') + ']'
+        # Full psql row, including both catalog flags. Never rewrite part of a definition.
+        $row = $key + 't|t|"CHECK (((' + $column + ')::text = ANY ({0})))"'
+        $original = $row -f $arrayCast
+        $restoredRow = $row -f $elementCasts
+        $found = 0
+        for ($i = 0; $i -lt $lines.Length; $i += 2) {
+            if (!$lines[$i].StartsWith($key, [StringComparison]::Ordinal)) { continue }
+            $found++
+            if ($Restored -and [string]::Equals($lines[$i], $restoredRow, 'Ordinal')) {
+                $lines[$i] = $original
+            } elseif ($RequireRestoredCasts -or ![string]::Equals($lines[$i], $original, 'Ordinal')) {
+                throw 'v1-constraint-definition-mismatch'
+            }
+        }
+        if ($found -ne 1) { throw 'v1-constraint-cardinality-mismatch' }
+    }
+    $SnapshotText.Substring(0, $start) + ($lines -join '') + $SnapshotText.Substring($end[0].Index)
+}
+
 function Snapshot($Run, [string]$Database) {
     $sql = Get-Content -Raw -LiteralPath (Join-Path $Run.Repo 'scripts\tests\identity-postgres-snapshot.sql')
-    Sql $Run $Database boot $sql
+    ConvertTo-V1ConstraintSnapshot (Sql $Run $Database boot $sql) -Restored:($Database -ceq $Run.Restore)
 }
 
 function Assert-SnapshotEqual([string]$Before, [string]$After, [string]$Label) {
@@ -1129,7 +1168,7 @@ function Assert-SnapshotEqual([string]$Before, [string]$After, [string]$Label) {
     }
     $differences = for ($i = 1; $i -le $categories.Count; $i++) {
         if (!$expected[$i].Trim() -or !$actual[$i].Trim()) { throw 'snapshot-section-empty' }
-        if ($expected[$i] -cne $actual[$i]) { $categories[$i-1] }
+        if (![string]::Equals($expected[$i], $actual[$i], 'Ordinal')) { $categories[$i-1] }
     }
     if ($differences) {
         Write-Host "SNAPSHOT mismatch comparison=$Label categories=$($differences -join ',')"

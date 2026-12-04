@@ -139,6 +139,35 @@ final class ServiceDelegation {
         return sign(peers.client(request), GENERATE, resource, grant.client(), identity, encoder, signingKey);
     }
 
+    /** Current decision for the exact issued AI grant, called only by the AI workload. */
+    boolean permitsGenerationReceive(HttpServletRequest request, UUID id, UUID resource, UUID subject,
+                                     UUID session, String client, Instant expires) {
+        var peer = peers.client(request);
+        if (!GENERATE.audience().equals(peer.service())) return false;
+        var expected = new Grant(id, subject, session, resource, GENERATE, client, expires);
+        return currentGenerationReceipt(journal.lookupIssued(id).orElse(null), expected,
+                rules.get(SUBMIT), rules.get(GENERATE), Sessions.min(trust.expires(), peer.expires()), clock,
+                (grant, permissions) -> sessions.permitsDelegation(grant.subject(), grant.session(),
+                        grant.client(), permissions, grant.expires()));
+    }
+
+    // Exact stored grant binding plus both current permissions. The configured generation permission
+    // does not replace the Assistant's separate source/disclosure policy.
+    static boolean currentGenerationReceipt(Grant issued, Grant expected, Rule source, Rule generation,
+            Instant trustDeadline, Clock clock, java.util.function.BiPredicate<Grant, Set<String>> current) {
+        var now = clock.instant();
+        if (issued == null || !issued.equals(expected) || !GENERATE.equals(issued.route())
+                || source == null || generation == null || !source.clients().contains(issued.client())
+                || !generation.clients().contains(issued.client()) || !now.isBefore(trustDeadline)
+                || !now.isBefore(issued.expires()) || issued.expires().isAfter(now.plus(LIFETIME))) {
+            return false;
+        }
+        var permissions = Set.copyOf(List.of(source.permission(), generation.permission()));
+        if (!current.test(issued, permissions)) return false;
+        now = clock.instant();
+        return now.isBefore(trustDeadline) && now.isBefore(issued.expires());
+    }
+
     boolean permitsIssuance(HttpServletRequest request, Route route, String userToken, String client) {
         var peer = peers.client(request);
         var configured = rule(route, peer, client);

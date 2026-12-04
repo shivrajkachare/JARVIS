@@ -1,5 +1,76 @@
 # Isolated Identity PostgreSQL acceptance
 
+## Verify the retained V1 metadata correction
+
+The owner diagnostic for run `c42bcb6e-c451-4140-a4cb-b11e7cb88acc` at `f00aad4645d26c5fee3ff5c3387b78908cc16d26` exited 2 and reported exactly three constraint definitions. The last verified PID was **20360** and the lifecycle was `stopped-verified`. The existing dump, retained cluster and four historical archives stay in place throughout this check.
+
+| V1 constraint in schema `identity` | Column | Literal array in migration order |
+| --- | --- | --- |
+| `account.account_account_status_check` | `account_status` | `PENDING`, `ACTIVE`, `DISABLED` |
+| `security_audit.security_audit_action_check` | `action` | `ACCOUNT_PROVISIONED`, `ACCOUNT_ACTIVATED`, `ACCOUNT_DISABLED`, `ROLE_ASSIGNED` |
+| `security_audit.security_audit_actor_kind_check` | `actor_kind` | `OPERATOR`, `ACCOUNT` |
+
+PostgreSQL 18 decompiles each CHECK from its parsed representation. In the source form, the array of unbounded `character varying` literals is cast to `text[]`. In the restore form, each of those same literals is cast to `text` before array construction. Both produce the same ordered, non-NULL text elements. Both apply text equality to the same column cast to text with `ANY`. A member yields true, a nonmember yields false, and a NULL column yields unknown in both expressions. The separate V1 `NOT NULL` constraints reject NULL on insert. The snapshot captures column nullability and requires the three CHECKs to be enforced and validated. [PostgreSQL 18 decompilation](https://www.postgresql.org/docs/18/functions-info.html#FUNCTIONS-INFO-CATALOG-TABLE) · [7 January 2026 dump/restore example](https://www.postgresql.org/message-id/1fa24f41862f214b44bcf94556db51c9946d28bd.camel@cybertec.at) · [PostgreSQL 18 array comparisons](https://www.postgresql.org/docs/18/functions-comparisons.html#FUNCTIONS-COMPARISONS-ANY-SOME) · [PostgreSQL 18 constraint flags](https://www.postgresql.org/docs/18/catalog-pg-constraint.html)
+
+The six complete definitions are in the [focused regression fixtures](../scripts/tests/Test-RetainedIdentityMetadata.ps1). The runner requires one complete source row for each key. Only the restored database may use the element-cast spelling. Exact source spellings also pass a normal restore. This one-run owner check specifically requires all three reported transformations and ordinal equality of the remaining metadata. The historical redacted fragments alone cannot certify the complete retained rows.
+
+### Targeted owner command
+
+Use ordinary Windows PowerShell 5.1 under the approved private-checkout owner account. Close other acceptance launchers and keep the retained databases exclusive. Open `powershell.exe -NoProfile -ExecutionPolicy RemoteSigned` and run the block below. It selects the private checkout, verifies the original runner, and copies the three reviewed files into the existing ignored private target directory under hash-specific names. The hashes cover the exact workspace bytes. The command leaves the private checkout on the historical revision.
+
+```powershell
+& {
+    $ErrorActionPreference = 'Stop'
+    $repo = 'C:\Users\91883_fguq5ef\Documents\JARVIS-isolated'
+    $rev = 'f00aad4645d26c5fee3ff5c3387b78908cc16d26'
+    $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+    $principal = New-Object Security.Principal.WindowsPrincipal($identity)
+    if ($identity.User.Value -cne 'S-1-5-21-890633225-1721427979-33934754-1003' -or
+        $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { throw 'Ordinary checkout owner required.' }
+    Set-Location -LiteralPath $repo
+    $head = & git.exe rev-parse HEAD
+    if ($LASTEXITCODE -ne 0 -or $head -cne $rev) { throw 'Unexpected private revision.' }
+    $runner = 'scripts/Invoke-IdentityPostgresAcceptance.ps1'
+    $blob = & git.exe hash-object --path=$runner -- $runner
+    if ($LASTEXITCODE -ne 0 -or $blob -cne '6e846ca7d579957421c6e0196a9f24771fb9b58c') { throw 'Unexpected private runner.' }
+    . (Join-Path $repo $runner)
+    $run = New-Run $repo
+    Assert-Owner $run $rev $run.Root
+    $target = Split-Path -Parent $run.Root
+    Assert-Private $target $run.Sid
+    $files = [ordered]@{
+        'scripts/Invoke-IdentityPostgresAcceptance.ps1' = '2723DB92681F4EABE58CB2368B5C1DFF09F0989BBB244BE90DC48BF353C2BB2A'
+        'scripts/tests/identity-postgres-snapshot.sql' = '4F801BA7AA5A922C14D4C07949E15FB471B5EC3D620EDFAA5DFBE6EEDB0E6EC1'
+        'scripts/Compare-RetainedIdentityMetadata.ps1' = '05081707B04D376B1A04FA946ADD42D4B73185EFBC5AD2E13A43E37D02E02C88'
+    }
+    $locks = @()
+    try {
+        foreach ($item in $files.GetEnumerator()) {
+            $ext = [IO.Path]::GetExtension($item.Key)
+            $dest = Join-Path $target ("identity-metadata-" + $item.Value + $ext)
+            if (!(Test-Path -LiteralPath $dest)) {
+                [IO.File]::Copy((Join-Path 'D:\JARVIS' $item.Key), $dest, $false)
+            }
+            Assert-Private $dest $run.Sid -File
+            $locked = [IO.File]::Open($dest,'Open','Read','Read')
+            $locks += $locked
+            if ((Get-FileHash -InputStream $locked -Algorithm SHA256).Hash -cne $item.Value) { throw 'Transfer hash mismatch.' }
+        }
+        $verifier = Join-Path $target ('identity-metadata-' + $files['scripts/Compare-RetainedIdentityMetadata.ps1'] + '.ps1')
+        & "$PSHOME\powershell.exe" -NoProfile -ExecutionPolicy RemoteSigned -File $verifier -VerifyComparison
+        $code = $LASTEXITCODE
+        Write-Host "Owner metadata verification exit=$code"
+        if ($code -ne 0) { throw 'Retain the run and review the reported result.' }
+    } finally { foreach ($locked in $locks) { $locked.Dispose() } }
+}
+```
+
+Type **DIAGNOSE** at the verifier's single prompt only to authorize the retained startup, owner-only credential use, metadata reads and guarded shutdown. The verifier checks the root, marker, PID 20360, free ports and clean control state, checks PostgreSQL 18.7 and certificate validity, and applies the existing resource and connection guards. Both queries use repeatable-read, read-only transactions and the catalog search path. Startup and shutdown update the normal control files and server log.
+
+Require all of `METADATA verified_complete_pairs=3 canonical_projection_equal=True`, `STOP verified`, `RETAIN lifecycle=stopped-verified` and exit 0. Record the newly verified PID for any later stopped-run check. Exit 2 means a definition, constraint count or other metadata differed. Exit 1 means a prerequisite, query, projection or lifecycle check failed. Preserve the retained evidence on any failure or uncertain shutdown.
+
+A successful targeted check establishes current retained metadata equivalence. Full revision-bound V1 acceptance remains pending until the normal runner completes its required stages and reports success for one revision and run marker. The historical archive and fresh-run instructions below are for a different run.
+
 ## Resume V1 as the private checkout owner
 
 The failed run is `321fa2be-d396-4f47-bb1e-a612f66e12da` at `1402d15570ad1aff8666238ff56d42dc1b44ff9a`. Its historical postmaster PID was **4536**. The owner confirmed clean shutdown, absence of that PID and free ports 15432 and 15433. The run contains committed changes. Preserve it and the three earlier archives. Stopped-run verification must repeat immediately before any move.

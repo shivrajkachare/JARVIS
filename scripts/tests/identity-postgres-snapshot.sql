@@ -82,11 +82,14 @@ FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
 WHERE n.nspname = 'identity'
 ORDER BY 1;
 
-SELECT c.relname, k.conname, pg_get_constraintdef(k.oid)
+\echo BEGIN_V1_CONSTRAINT_ROWS
+-- JSON quoting keeps each identifier and the entire definition on one psql output line.
+SELECT to_json(c.relname), to_json(k.conname), k.conenforced, k.convalidated, to_json(pg_get_constraintdef(k.oid))
 FROM pg_constraint k JOIN pg_class c ON c.oid = k.conrelid
 JOIN pg_namespace n ON n.oid = c.relnamespace
 WHERE n.nspname = 'identity'
 ORDER BY c.relname, k.conname;
+\echo END_V1_CONSTRAINT_ROWS
 
 SELECT c.relname, pg_get_indexdef(c.oid)
 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace

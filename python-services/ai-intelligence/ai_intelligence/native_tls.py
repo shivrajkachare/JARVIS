@@ -22,9 +22,12 @@ class _PrivateConfig(Config):
 
 
 class NativeTlsConnector:
-    def __init__(self, *, ca_file: str, certificate: str, private_key: str):
+    def __init__(self, *, ca_file: str, certificate: str, private_key: str, port: int = 0):
         if not all((ca_file, certificate, private_key)):
             raise ValueError("Private TLS configuration is required")
+        if type(port) is not int or not 0 <= port <= 65535:
+            raise ValueError("Invalid loopback TLS port")
+        self._port = port
         self._files = (ca_file, certificate, private_key)
         self._peer_key = object()
 
@@ -64,7 +67,7 @@ class NativeTlsConnector:
 
         config = _PrivateConfig()
         config.ca_certs, config.certfile, config.keyfile = self._files
-        config.bind = ["127.0.0.1:0"]
+        config.bind = [f"127.0.0.1:{self._port}"]
         config.insecure_bind = []
         config.quic_bind = []
         config.ssl_handshake_timeout = 2

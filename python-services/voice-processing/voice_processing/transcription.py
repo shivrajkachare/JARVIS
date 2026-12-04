@@ -1,7 +1,6 @@
 """Unbound local Whisper transcription. No HTTP, database or Kafka integration."""
 
 import argparse
-import io
 import json
 import os
 import re
@@ -9,7 +8,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from time import perf_counter
 
-from .audio import MAX_WAV_BYTES, decode_wav
+from .audio import MAX_WAV_BYTES, Pcm16Audio, decode_wav
 
 MAX_TRANSCRIPT_BYTES = 8192
 MAX_SEGMENTS = 128
@@ -38,33 +37,44 @@ def transcribe_wav(payload: bytes, model, language: str = "auto") -> Transcript:
     pieces = []
     size = 0
     try:
-        with io.BytesIO(payload) as stream:
-            segments, info = model.transcribe(
-                stream, language=None if language == "auto" else language,
-                task="transcribe", beam_size=1, temperature=0.0,
-                condition_on_previous_text=False, vad_filter=False,
-                max_new_tokens=128, word_timestamps=False,
-            )
-            detected = info.language
-            if (not isinstance(detected, str) or not re.fullmatch(r"[a-z]{2,3}", detected)
-                    or (language != "auto" and detected != language)):
-                raise TranscriptionError("Invalid recognition language")
-            for index, segment in enumerate(segments):
-                if index >= MAX_SEGMENTS:
-                    raise TranscriptionError("Too many transcription segments")
-                if not isinstance(segment.text, str) or "\0" in segment.text:
-                    raise TranscriptionError("Invalid transcription output")
-                text = segment.text.strip()
-                if text:
-                    size += len(text.encode("utf-8")) + bool(pieces)
-                    if size > MAX_TRANSCRIPT_BYTES:
-                        raise TranscriptionError("Transcript exceeds size limit")
-                    pieces.append(text)
+        segments, info = model.transcribe(
+            audio, language=None if language == "auto" else language,
+            task="transcribe", beam_size=1, temperature=0.0,
+            condition_on_previous_text=False, vad_filter=False,
+            max_new_tokens=128, word_timestamps=False,
+        )
+        detected = info.language
+        if (not isinstance(detected, str) or not re.fullmatch(r"[a-z]{2,3}", detected)
+                or (language != "auto" and detected != language)):
+            raise TranscriptionError("Invalid recognition language")
+        for index, segment in enumerate(segments):
+            if index >= MAX_SEGMENTS:
+                raise TranscriptionError("Too many transcription segments")
+            if not isinstance(segment.text, str) or "\0" in segment.text:
+                raise TranscriptionError("Invalid transcription output")
+            text = segment.text.strip()
+            if text:
+                size += len(text.encode("utf-8")) + bool(pieces)
+                if size > MAX_TRANSCRIPT_BYTES:
+                    raise TranscriptionError("Transcript exceeds size limit")
+                pieces.append(text)
     except TranscriptionError:
         raise
     except Exception:
         raise TranscriptionError("Local recognition failed") from None
     return Transcript(" ".join(pieces), detected, audio.duration_seconds)
+
+
+class _LocalWhisper:
+    def __init__(self, model):
+        self.model = model
+
+    def transcribe(self, audio: Pcm16Audio, **options):
+        # Whisper accepts normalized mono 16 kHz samples directly.
+        import numpy as np
+        waveform = np.frombuffer(audio.samples, dtype="<i2").astype(np.float32)
+        waveform /= 32768
+        return self.model.transcribe(waveform, **options)
 
 
 def load_local_model(model_path: Path):
@@ -78,8 +88,9 @@ def load_local_model(model_path: Path):
     os.environ["HF_HUB_DISABLE_IMPLICIT_TOKEN"] = "1"
     try:
         from faster_whisper import WhisperModel
-        return WhisperModel(str(root), device="cpu", compute_type="int8", cpu_threads=2,
-                            num_workers=1, local_files_only=True)
+        model = WhisperModel(str(root), device="cpu", compute_type="int8", cpu_threads=2,
+                             num_workers=1, local_files_only=True)
+        return _LocalWhisper(model)
     except Exception:
         raise TranscriptionError("Local model loading failed") from None
 

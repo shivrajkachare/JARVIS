@@ -65,6 +65,9 @@ class FoundationTest {
             assertTrue(response.body().contains("\"code\":\"ACCESS_DENIED\""));
             assertTrue(response.body().contains(response.headers().firstValue("X-Request-Id").orElseThrow()));
             assertFalse(response.body().contains("foundation-only-synthetic-marker"));
+            var requestId = java.util.UUID.fromString(response.headers().firstValue("X-Request-Id").orElseThrow());
+            var correlationId = java.util.UUID.fromString(response.headers().firstValue("X-Correlation-Id").orElseThrow());
+            assertNotEquals(requestId, correlationId);
         }
         var post = send("/health/live", "POST");
         assertEquals(403, post.statusCode());

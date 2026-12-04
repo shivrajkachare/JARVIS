@@ -21,7 +21,7 @@ final class Executions {
         }
     }
     /** Informational receipt only. A duplicate claim never returns action data. */
-    record Claim(UUID attempt, Tasks.Revision revision, Instant expiresAt) {}
+    record Claim(UUID attempt, UUID task, UUID worker, Tasks.Revision revision, Instant expiresAt) {}
     record Seen(UUID worker, DesktopEvents.Report report) {}
 
     @FunctionalInterface
@@ -70,7 +70,9 @@ final class Executions {
             }
             if (Tasks.effectiveState(task, at) != Tasks.State.APPROVED) throw fail(Error.DENIED);
             if (work.active(owner, taskId)) throw fail(Error.CONFLICT);
-            var expiry = at.plusSeconds(30).isBefore(task.approvalExpiresAt()) ? at.plusSeconds(30) : task.approvalExpiresAt();
+            var expiry = at.plusSeconds(30);
+            if (task.approvalExpiresAt().isBefore(expiry)) expiry = task.approvalExpiresAt();
+            if (task.revision().expiresAt().isBefore(expiry)) expiry = task.revision().expiresAt();
             var queued = new Attempt(UUID.randomUUID(), owner, taskId, revision, worker, run, UUID.randomUUID(), expiry,
                     State.QUEUED, null);
             work.insert(queued);
@@ -94,7 +96,7 @@ final class Executions {
                 return null;
             }
             change(work, attempt.state(State.CLAIMED, null), at, "CLAIMED", "WORKER", verifiedWorker);
-            return new Claim(id, task.revision(), attempt.expiresAt());
+            return new Claim(id, task.id(), verifiedWorker, task.revision(), attempt.expiresAt());
         });
     }
 

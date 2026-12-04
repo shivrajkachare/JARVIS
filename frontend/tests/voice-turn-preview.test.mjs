@@ -27,5 +27,8 @@ test("fixture response audio has expected PCM format", () => {
   assert.equal(wav.readUInt16LE(22), 1);
   assert.equal(wav.readUInt32LE(24), 16000);
   assert.equal(wav.readUInt16LE(34), 16);
+  assert.equal(wav.toString("ascii", 36, 40), "data");
+  assert.equal(wav.readUInt32LE(40), wav.length - 44);
+  assert.equal(wav.readUInt32LE(4), wav.length - 8);
   assert.ok(wav.length > 44 && wav.length < 960044);
 });

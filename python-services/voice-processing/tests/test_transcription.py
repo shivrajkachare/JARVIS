@@ -21,14 +21,14 @@ class TranscriptionTests(unittest.TestCase):
             (SimpleNamespace(text=text) for text in texts), SimpleNamespace(language=language))
 
     def test_lazy_segments_and_options(self):
-        def segments(stream, **options):
+        def segments(audio, **options):
             self.assertEqual(options["beam_size"], 1)
             self.assertEqual(options["task"], "transcribe")
             self.assertEqual(options["language"], "en")
             self.assertFalse(options["condition_on_previous_text"])
             self.assertFalse(options["vad_filter"])
             def lazy():
-                self.assertEqual(stream.read(), self.wav)
+                self.assertEqual(encode_wav(audio), self.wav)
                 yield SimpleNamespace(text=" Hello ")
                 yield SimpleNamespace(text=" test. ")
             return lazy(), SimpleNamespace(language="en")

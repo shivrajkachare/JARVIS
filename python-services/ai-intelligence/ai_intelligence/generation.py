@@ -133,10 +133,11 @@ class GenerationReceiver:
         if (_header(request, "idempotency-key") != turn.messageId
                 or _header(request, "x-correlation-id") != turn.correlationId):
             raise ProviderFailure(400, "IDENTIFIER_MISMATCH")
-        request.state.generation_correlation = turn.correlationId
         grant = self._security.authenticate(request.scope, token, turn.conversationId)
         if grant is None:
             raise ProviderFailure(401, "INVALID_DELEGATION")
+        # Middleware returns and records the same validated workflow ID for this hop.
+        request.state.correlation_id = turn.correlationId
 
         async def check_policy(phase: str):
             if time.time() >= grant.expires or await self._policy(grant, turn, phase) is not True:
@@ -206,11 +207,6 @@ class GenerationReceiver:
     def install(self, app: FastAPI) -> None:
         @app.post(PATH, response_model=GenerationMessage)
         async def generate(request: Request):
-            correlations = request.headers.getlist("x-correlation-id")
-            request.state.generation_correlation = (
-                correlations[0] if len(correlations) == 1 and re.fullmatch(UUID_PATTERN, correlations[0])
-                else str(uuid4())
-            )
             try:
                 response = await self.handle(request)
             except ProviderFailure as failure:
@@ -225,5 +221,4 @@ class GenerationReceiver:
                 response = problem(request, 503, "GENERATION_UNAVAILABLE", "Generation request could not be completed")
             if isinstance(response, GenerationMessage):
                 response = JSONResponse(response.model_dump())
-            response.headers["X-Correlation-Id"] = request.state.generation_correlation
             return response

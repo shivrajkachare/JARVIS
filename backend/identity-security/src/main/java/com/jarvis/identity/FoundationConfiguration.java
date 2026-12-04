@@ -31,6 +31,7 @@ class FoundationConfiguration {
             String requestId = UUID.randomUUID().toString();
             response.setStatus(403);
             response.setHeader("X-Request-Id", requestId);
+            response.setHeader("X-Correlation-Id", UUID.randomUUID().toString());
             response.setHeader("Cache-Control", "no-store");
             response.setContentType("application/problem+json");
             response.getOutputStream().write("""

@@ -187,6 +187,8 @@ def test_security_and_input_failures_never_reach_provider(signing_key):
             flow.peer_available = False
             denied = await flow.submit(client, headers={"X-Client-Cert": "forged-certificate"})
             assert denied.status_code == 401 and denied.headers["www-authenticate"] == "Bearer"
+            assert denied.headers["x-correlation-id"] != flow.body["correlationId"]
+            assert denied.headers["x-request-id"] == denied.json()["requestId"]
             flow.peer_available = True
             for token in (flow.token(kid="unknown"), flow.token(aud="other"),
                           flow.token(resource=str(uuid4())), flow.token(scope="other"),

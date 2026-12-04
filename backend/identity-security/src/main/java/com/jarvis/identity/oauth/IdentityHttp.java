@@ -211,6 +211,19 @@ final class IdentityHttp {
         });
     }
 
+    @PostMapping(path = "/api/v1/auth/ai-generation/current", consumes = FORM)
+    ResponseEntity<?> generationCurrent(HttpServletRequest request) {
+        return guarded(() -> {
+            requirePeer(request, "ai-intelligence");
+            requireForm(request, Set.of("grant", "resource", "subject", "session", "client", "expires"));
+            var expiry = parameter(request, "expires");
+            if (!expiry.matches("[0-9]{1,12}")) throw new IllegalArgumentException();
+            return decision(binding.delegation().permitsGenerationReceive(request, uuid(request, "grant"),
+                    uuid(request, "resource"), uuid(request, "subject"), uuid(request, "session"),
+                    parameter(request, "client"), Instant.ofEpochSecond(Long.parseLong(expiry))));
+        });
+    }
+
     private ServiceDelegation.Route route(HttpServletRequest request) {
         var operation = parameter(request, "operation");
         if (!binding.assistantOperations().contains(operation)) throw new SecurityException();

@@ -79,8 +79,9 @@ class FoundationContracts(unittest.TestCase):
                 source = java_source(name, "HealthController")
                 for route in ROUTES:
                     self.assertIn(f'"{route}"', source)
-                self.assertIn('health(HttpStatus.OK, "UP")', source)
-                self.assertIn('health(HttpStatus.SERVICE_UNAVAILABLE, "NOT_READY")', source)
+                self.assertIn('health(HttpStatus.OK, "UP", HealthObservations.Check.LIVE)', source)
+                self.assertIn('health(HttpStatus.SERVICE_UNAVAILABLE, "NOT_READY", HealthObservations.Check.READY)', source)
+                self.assertIn('ResponseEntity.status(status)', source)
                 self.assertIn('Map.of("status", state)', source)
         for name in ("ai-intelligence", "voice-processing"):
             with self.subTest(service=name):
@@ -113,9 +114,13 @@ class FoundationContracts(unittest.TestCase):
                 source = python_source(name, "app")
                 for marker in (
                     "openapi_url=None", "docs_url=None", "application/problem+json",
-                    "str(uuid4())", "X-Request-Id", '"requestId"', '"status": status',
+                    "request.state.request_id, request.state.correlation_id = ingress_ids()",
+                    'response.headers["X-Request-Id"] = request.state.request_id',
+                    '"requestId": request.state.request_id', '"status": status',
                 ):
                     self.assertIn(marker, source)
+                ids = python_source(name, "http_observations")
+                self.assertIn("return str(uuid4()), str(uuid4())", ids)
                 settings = python_source(name, "settings")
                 self.assertIn('Literal["local-foundation"]', settings)
                 entry = python_source(name, "__main__")

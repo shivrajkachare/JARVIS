@@ -11,11 +11,12 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 import static com.jarvis.automation.task.JobOpportunities.Operation;
 import static com.jarvis.automation.task.Tasks.fail;
 
-/** Single-process offline review ledger. Private readers and wording planner are injected at assembly. */
+/** Java-owned profile review. Storage and private evidence readers are supplied at assembly. */
 final class NaukriProfiles {
     record Fact(String text, UUID evidence) {
         Fact { JobListingProvider.label(text); Objects.requireNonNull(evidence); }
@@ -50,7 +51,17 @@ final class NaukriProfiles {
     record View(Update update, Tasks.State review) {}
     private record Key(UUID owner, UUID profile) {}
 
-    private final Map<Key, List<Update>> updates = new HashMap<>();
+    interface Ledger {
+        Update latest();
+        Text previousCompletion(UUID version);
+        List<Update> history();
+        void append(Update update);
+        void complete(Update update);
+    }
+    interface Store {
+        <T> T transact(UUID owner, UUID profile, Function<Ledger,T> work);
+    }
+    private final Store store;
     private final Tasks tasks;
     private final JobOpportunities.Authority authority;
     private final Reader reader;
@@ -58,6 +69,11 @@ final class NaukriProfiles {
     private final Clock clock;
 
     NaukriProfiles(Tasks tasks, JobOpportunities.Authority authority, Reader reader, Planner planner, Clock clock) {
+        this(new PreviewStore(), tasks, authority, reader, planner, clock);
+    }
+
+    NaukriProfiles(Store store, Tasks tasks, JobOpportunities.Authority authority, Reader reader, Planner planner, Clock clock) {
+        this.store = Objects.requireNonNull(store);
         this.tasks = Objects.requireNonNull(tasks);
         this.authority = Objects.requireNonNull(authority);
         this.reader = Objects.requireNonNull(reader);
@@ -102,24 +118,24 @@ final class NaukriProfiles {
         return facts.stream().map(Fact::text).collect(Collectors.joining(", "));
     }
 
-    synchronized View prepare(UUID owner, UUID profile, ZoneId zone) {
+    View prepare(UUID owner, UUID profile, ZoneId zone) {
+        check(owner, Operation.PREPARE, profile);
+        return store.transact(owner, profile, ledger -> prepare(owner, profile, zone, ledger));
+    }
+
+    private View prepare(UUID owner, UUID profile, ZoneId zone, Ledger ledger) {
         check(owner, Operation.PREPARE, profile);
         var verified = verified(owner, profile);
         LocalDate day = LocalDate.now(clock.withZone(zone));
-        var history = updates.computeIfAbsent(new Key(owner, profile), unused -> new ArrayList<>());
-        if (!history.isEmpty() && !history.getLast().proposal().day().isBefore(day)) {
-            var prior = history.getLast();
+        var prior = ledger.latest();
+        if (prior != null && !prior.proposal().day().isBefore(day)) {
             if (!prior.proposal().day().equals(day) || !prior.proposal().version().equals(verified.version())) {
                 throw fail(Tasks.Error.STALE);
             }
             return view(owner, prior);
         }
-        var previous = verified.previous();
-        for (var entry : history) {
-            if (entry.manuallyCompletedAt() != null && entry.proposal().version().equals(verified.version())) {
-                previous = entry.proposal().proposed();
-            }
-        }
+        var completed = ledger.previousCompletion(verified.version());
+        var previous = completed == null ? verified.previous() : completed;
         var bytes = planner.plan(owner, profile, day);
         Plan plan;
         try {
@@ -141,7 +157,7 @@ final class NaukriProfiles {
                     day.plusDays(1).atStartOfDay(zone).toInstant())).taskId();
         }
         var update = new Update(proposal, task, null);
-        history.add(update);
+        ledger.append(update);
         return view(owner, update);
     }
 
@@ -150,34 +166,38 @@ final class NaukriProfiles {
                 Tasks.digest(DurableJobs.JSON.writeValueAsString(proposal)));
     }
 
-    synchronized View decide(UUID owner, UUID profile, UUID task, String key, Tasks.Decision decision, Instant expiry) {
-        var current = current(owner, profile, task, Operation.REVIEW);
-        view(owner, current); // Verify the exact action binding before changing Task state.
-        tasks.submit(owner, key, new Tasks.Decide(task, 1, decision, expiry));
-        return view(owner, current);
+    View decide(UUID owner, UUID profile, UUID task, String key, Tasks.Decision decision, Instant expiry) {
+        check(owner, Operation.REVIEW, profile);
+        return store.transact(owner, profile, ledger -> {
+            var current = current(owner, profile, task, Operation.REVIEW, ledger);
+            view(owner, current);
+            tasks.submit(owner, key, new Tasks.Decide(task, 1, decision, expiry));
+            return view(owner, current);
+        });
     }
 
-    synchronized View recordManualCompletion(UUID owner, UUID profile, UUID task) {
-        var update = current(owner, profile, task, Operation.TRACK);
-        var state = view(owner, update);
-        if (update.manuallyCompletedAt() != null) return state;
-        if (state.review() != Tasks.State.APPROVED) throw fail(Tasks.Error.CONFLICT);
-        var history = updates.get(new Key(owner, profile));
-        var completed = new Update(update.proposal(), task, clock.instant());
-        history.set(history.size() - 1, completed);
-        return new View(completed, state.review());
+    View recordManualCompletion(UUID owner, UUID profile, UUID task) {
+        check(owner, Operation.TRACK, profile);
+        return store.transact(owner, profile, ledger -> {
+            var update = current(owner, profile, task, Operation.TRACK, ledger);
+            var state = view(owner, update);
+            if (update.manuallyCompletedAt() != null) return state;
+            if (state.review() != Tasks.State.APPROVED) throw fail(Tasks.Error.CONFLICT);
+            var completed = new Update(update.proposal(), task, clock.instant().truncatedTo(java.time.temporal.ChronoUnit.MICROS));
+            ledger.complete(completed);
+            return new View(completed, state.review());
+        });
     }
 
-    synchronized List<View> history(UUID owner, UUID profile) {
+    List<View> history(UUID owner, UUID profile) {
         check(owner, Operation.READ, profile);
-        return updates.getOrDefault(new Key(owner, profile), List.of()).stream().map(u -> view(owner, u)).toList();
+        return store.transact(owner, profile, ledger -> ledger.history().stream().map(u -> view(owner, u)).toList());
     }
 
-    private Update current(UUID owner, UUID profile, UUID task, Operation op) {
+    private Update current(UUID owner, UUID profile, UUID task, Operation op, Ledger ledger) {
         check(owner, op, profile);
-        var history = updates.get(new Key(owner, profile));
-        if (task == null || history == null || history.isEmpty()) throw fail(Tasks.Error.NOT_FOUND);
-        var latest = history.getLast();
+        var latest = ledger.latest();
+        if (task == null || latest == null) throw fail(Tasks.Error.NOT_FOUND);
         if (!task.equals(latest.task()) || !verified(owner, profile).version().equals(latest.proposal().version()))
             throw fail(Tasks.Error.STALE);
         return latest;
@@ -199,5 +219,25 @@ final class NaukriProfiles {
     }
     private void check(UUID owner, Operation op, UUID profile) {
         if (owner == null || profile == null || !authority.permits(owner, op, profile)) throw fail(Tasks.Error.DENIED);
+    }
+
+    static final class PreviewStore implements Store {
+        private final Map<Key,List<Update>> updates = new HashMap<>();
+        public synchronized <T> T transact(UUID owner, UUID profile, Function<Ledger,T> work) {
+            var key = new Key(owner, profile);
+            var entries = new ArrayList<>(updates.getOrDefault(key, List.of()));
+            var result = work.apply(new Ledger() {
+                public Update latest() { return entries.isEmpty() ? null : entries.getLast(); }
+                public Text previousCompletion(UUID version) {
+                    return entries.reversed().stream().filter(u -> u.manuallyCompletedAt() != null
+                            && u.proposal().version().equals(version)).map(u -> u.proposal().proposed()).findFirst().orElse(null);
+                }
+                public List<Update> history() { return List.copyOf(entries); }
+                public void append(Update update) { entries.add(update); }
+                public void complete(Update update) { entries.set(entries.size() - 1, update); }
+            });
+            if (!entries.isEmpty()) updates.put(key, entries);
+            return result;
+        }
     }
 }

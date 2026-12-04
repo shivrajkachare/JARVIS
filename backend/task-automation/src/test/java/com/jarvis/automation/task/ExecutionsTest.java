@@ -42,7 +42,13 @@ class ExecutionsTest {
         try (var pool = Executors.newFixedThreadPool(2)) {
             var first = pool.submit(() -> service.claim(attempt.id(), worker));
             var second = pool.submit(() -> service.claim(attempt.id(), worker));
-            assertNotEquals(first.get(2, TimeUnit.SECONDS) == null, second.get(2, TimeUnit.SECONDS) == null);
+            var result = first.get(2, TimeUnit.SECONDS);
+            var duplicate = second.get(2, TimeUnit.SECONDS);
+            assertNotEquals(result == null, duplicate == null);
+            var receipt = result == null ? duplicate : result;
+            assertEquals(attempt.id(), receipt.attempt());
+            assertEquals(taskId, receipt.task());
+            assertEquals(worker, receipt.worker());
         }
         assertEquals(List.of("QUEUED", "CLAIMED"), store.audit);
         assertEquals(owner, store.auditActors.get("QUEUED"));
@@ -65,6 +71,16 @@ class ExecutionsTest {
         var attempt = queue(UUID.randomUUID());
         now = attempt.expiresAt();
         assertNull(service.claim(attempt.id(), worker));
+    }
+
+    @Test void claimLeaseNeverOutlivesApprovedRevision() {
+        store.revisionExpiry = START.plusSeconds(12);
+        store.approvalExpiry = START.plusSeconds(60);
+        var attempt = queue(UUID.randomUUID());
+        assertEquals(store.revisionExpiry, attempt.expiresAt());
+        assertNotNull(service.claim(attempt.id(), worker));
+        now = store.revisionExpiry;
+        assertEquals(null, service.claim(attempt.id(), worker));
     }
 
     @Test void outcomesRequireBindingAndRemainDeduplicatedAfterReconciliation() {
@@ -161,6 +177,8 @@ class ExecutionsTest {
         private final Map<String,Seen> results = new HashMap<>();
         private Tasks.State current = Tasks.State.APPROVED;
         private long revision = 1;
+        private Instant revisionExpiry = START.plusSeconds(60);
+        private Instant approvalExpiry = START.plusSeconds(60);
         private boolean failAudit;
 
         @Override public synchronized <T> T transact(Function<Work,T> operation) {
@@ -180,7 +198,7 @@ class ExecutionsTest {
         }
         @Override public Tasks.Task task(UUID subject, UUID task) {
             return new Tasks.Task(task, subject, new Tasks.Revision(revision, new Tasks.Action(
-                    "desktop.proposal", task, "a".repeat(64)), START.plusSeconds(60)), current, START.plusSeconds(60));
+                    "desktop.proposal", task, "a".repeat(64)), revisionExpiry), current, approvalExpiry);
         }
         @Override public Attempt findRun(UUID subject, UUID task, UUID run) {
             return attempts.values().stream().filter(a -> a.run().equals(run)).findFirst().orElse(null);

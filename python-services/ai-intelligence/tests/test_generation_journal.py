@@ -21,6 +21,7 @@ def test_postgres_grant_audit_and_reservation_use_one_transaction():
             active = False
             fail_execution = True
             grant_exists = False
+            dispatched = False
             outcomes = []
 
             @asynccontextmanager
@@ -59,6 +60,11 @@ def test_postgres_grant_audit_and_reservation_use_one_transaction():
                 else:
                     assert "AND claim_id = %s" in sql and "AND completed_at IS NULL" in sql
                     assert "synthetic reply" not in sql
+                    if "SET dispatched_at" in sql:
+                        assert "AND dispatched_at IS NULL" in sql
+                        if self.dispatched:
+                            return SimpleNamespace(rowcount=0)
+                        self.dispatched = True
                 return SimpleNamespace(rowcount=1)
 
         conn = Connection()
@@ -77,10 +83,11 @@ def test_postgres_grant_audit_and_reservation_use_one_transaction():
         assert result.state is State.RESERVED
         assert conn.outcomes[-1] == "commit" and len(writes) == 8
         assert await journal.begin_dispatch(grant, ids[4], ids[6])
+        assert not await journal.begin_dispatch(grant, ids[4], ids[6])
         assert await journal.complete(grant, ids[4], ids[6], "synthetic reply")
         conn.grant_exists = True
         assert (await journal.reserve(grant, *ids[4:6], fingerprint, ids[6])).state is State.GRANT_REJECTED
-        assert len(writes) == 15
+        assert len(writes) == 18
 
     asyncio.run(run())
 
